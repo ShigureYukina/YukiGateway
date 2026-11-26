@@ -49,10 +49,15 @@ function renderAuditLogs() {
   state.auditLogs.forEach((entry) => {
     const item = document.createElement("article");
     item.className = "audit-item";
-    item.innerHTML = `
-      <div class="meta">${new Date(entry.ts).toLocaleString()} · ${entry.ok ? "成功" : "失败"} · ${entry.action}</div>
-      <div class="text">${entry.detail || "-"}</div>
-    `;
+    // 审计条目含 action / detail 两个服务端回传的可控字段，必须走 textContent，
+    // 拼进 innerHTML 会被当作 HTML 解析（存储型 XSS）。
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${new Date(entry.ts).toLocaleString()} · ${entry.ok ? "成功" : "失败"} · ${entry.action}`;
+    const text = document.createElement("div");
+    text.className = "text";
+    text.textContent = entry.detail || "-";
+    item.append(meta, text);
     fragment.appendChild(item);
   });
   listEl.innerHTML = "";
@@ -596,8 +601,15 @@ function renderModelList(models) {
       grouped[groupName].forEach((modelId) => {
         const item = document.createElement("article");
         item.className = "list-item";
-        item.innerHTML = `<div>${modelId}</div><button class=\"btn\" type=\"button\">使用</button>`;
-        item.querySelector("button").addEventListener("click", () => {
+        // modelId 来自上游/配置，不是常量；用 textContent 避免被解析成 HTML。
+        const label = document.createElement("div");
+        label.textContent = modelId;
+        const useBtn = document.createElement("button");
+        useBtn.className = "btn";
+        useBtn.type = "button";
+        useBtn.textContent = "使用";
+        item.append(label, useBtn);
+        useBtn.addEventListener("click", () => {
           document.getElementById("chat-model").value = modelId;
           switchView("chat");
         });
@@ -1063,17 +1075,24 @@ async function loadPlugins() {
     entries.forEach(([name, enabled]) => {
       const item = document.createElement("article");
       item.className = "list-item";
-      item.innerHTML = `
-        <div>
-          <div>${name}</div>
-          <div class="meta">状态：${enabled ? "已启用" : "已禁用"}</div>
-        </div>
-        <button class="btn ${enabled ? "" : "primary"}" data-plugin-name="${name}" data-plugin-enabled="${enabled}">
-          ${enabled ? "禁用" : "启用"}
-        </button>
-      `;
+      // 插件名由服务端返回；同时它要作为 data-* 属性值，因此只用 DOM API 写入，不拼字符串。
+      const wrapper = document.createElement("div");
+      const nameEl = document.createElement("div");
+      nameEl.textContent = name;
+      const stateEl = document.createElement("div");
+      stateEl.className = "meta";
+      stateEl.textContent = `状态：${enabled ? "已启用" : "已禁用"}`;
+      wrapper.append(nameEl, stateEl);
 
-      item.querySelector("button").addEventListener("click", () => togglePlugin(name, !enabled));
+      const toggleBtn = document.createElement("button");
+      toggleBtn.className = `btn ${enabled ? "" : "primary"}`.trim();
+      toggleBtn.type = "button";
+      toggleBtn.dataset.pluginName = name;
+      toggleBtn.dataset.pluginEnabled = String(enabled);
+      toggleBtn.textContent = enabled ? "禁用" : "启用";
+      toggleBtn.addEventListener("click", () => togglePlugin(name, !enabled));
+
+      item.append(wrapper, toggleBtn);
       listEl.appendChild(item);
     });
     setStatus(statusEl, "配置已加载", "ok");
@@ -1290,28 +1309,48 @@ function renderTrace() {
     groups.get(key).push(event);
   });
 
-  list.innerHTML = [...groups.entries()]
-    .reverse()
-    .map(([requestId, items]) => {
-      const head = items[0];
-      const stages = items
-        .map(
-          (item) => `<li class="trace-stage">
-            <span class="trace-badge ${traceStatusClass(item.status)}">${item.stage}</span>
-            <span class="trace-detail">${item.provider || "-"} / ${item.model || "-"}</span>
-            <span class="trace-meta">${item.latencyMillis == null ? "" : item.latencyMillis + "ms"}${item.detail ? " · " + item.detail : ""}</span>
-          </li>`
-        )
-        .join("");
-      return `<article class="trace-item">
-        <header>
-          <strong>${requestId}</strong>
-          <span class="trace-meta">${head.stream ? "stream" : "sync"} · ${new Date(head.timestamp || Date.now()).toLocaleTimeString()}</span>
-        </header>
-        <ul>${stages}</ul>
-      </article>`;
-    })
-    .join("");
+  // 追踪事件来自 SSE 实时推送（provider / model / stage / detail / requestId 均为外部可控），
+  // 必须逐节点用 textContent 构建，不能拼成 HTML 字符串再交给 innerHTML。
+  list.innerHTML = "";
+  [...groups.entries()].reverse().forEach(([requestId, items]) => {
+    const head = items[0];
+
+    const article = document.createElement("article");
+    article.className = "trace-item";
+
+    const header = document.createElement("header");
+    const idEl = document.createElement("strong");
+    idEl.textContent = requestId;
+    const headMeta = document.createElement("span");
+    headMeta.className = "trace-meta";
+    headMeta.textContent = `${head.stream ? "stream" : "sync"} · ${new Date(head.timestamp || Date.now()).toLocaleTimeString()}`;
+    header.append(idEl, headMeta);
+
+    const ul = document.createElement("ul");
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "trace-stage";
+
+      const badge = document.createElement("span");
+      badge.className = `trace-badge ${traceStatusClass(item.status)}`.trim();
+      badge.textContent = item.stage;
+
+      const detail = document.createElement("span");
+      detail.className = "trace-detail";
+      detail.textContent = `${item.provider || "-"} / ${item.model || "-"}`;
+
+      const meta = document.createElement("span");
+      meta.className = "trace-meta";
+      const latency = item.latencyMillis == null ? "" : item.latencyMillis + "ms";
+      meta.textContent = latency + (item.detail ? " · " + item.detail : "");
+
+      li.append(badge, detail, meta);
+      ul.appendChild(li);
+    });
+
+    article.append(header, ul);
+    list.appendChild(article);
+  });
 }
 
 function appendTrace(event) {
