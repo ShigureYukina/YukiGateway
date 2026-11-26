@@ -41,7 +41,7 @@ class AiTenantConfigControllerTest {
                         auditLogService,
                         tenantConfigQueryService,
                         tenantConfigManagementService))
-                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
+                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
     }
 

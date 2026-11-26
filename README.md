@@ -148,11 +148,26 @@ docker run --rm -p 8010:8010 \
 
 ### 4) （可选）启用 MySQL / R2DBC 租户配置
 
-先执行初始化脚本：
+**新装环境只执行一个脚本**：
 
 ```bash
-src/main/resources/sql/init_multi_tenant_platform_mysql.sql
+mysql -h 127.0.0.1 -u root -p ai_gateway < src/main/resources/sql/init_multi_tenant_platform_mysql.sql
 ```
+
+`init_multi_tenant_platform_mysql.sql` 是**基线脚本，已包含后续所有迁移的最终形态**
+（v2 的凭证列扩容与平台 Key 索引、v3 的 `provider_health` 表都在里面），
+新环境跑完它即可，不需要再跑 `migration_v*.sql`。
+
+仓库未接入 Flyway/Liquibase，迁移靠手工执行，因此：
+
+| 你的情况 | 要执行什么 |
+|---|---|
+| 新装（库是空的） | 只跑 `init_multi_tenant_platform_mysql.sql` |
+| 已有旧版库，在 v2 之前建的 | 先跑 `init`（`CREATE TABLE IF NOT EXISTS` 不会破坏已有表），再按需跑 `migration_v2_security_hardening.sql` |
+| 已有库但缺 `provider_health` | 跑 `migration_v3_provider_health.sql`（只有一条 `CREATE TABLE IF NOT EXISTS`，不动既有列） |
+
+> `migration_v2` 的注释写明要**逐条执行、不要整体粘贴**，第 3 步的体检必须先跑完再决定是否继续。
+> 不确定现有库的版本时，先执行 `init`（幂等）再对照 `migration_v*.sql` 的头部说明核对。
 
 再配置环境变量：
 
@@ -164,6 +179,9 @@ AI_GATEWAY_TENANT_DB_ENABLED=true
 ```
 
 启用后：tenant API Key / model policy / quota policy / model price 优先从 DB 读取，未命中时回退到 `application.yml`。
+
+> `docker compose up -d` 起的 MySQL **不会**自动执行这些脚本，需要手工导入一次。
+
 
 ### 5) 生产部署建议（prod profile）
 

@@ -17,6 +17,14 @@ public enum AiGatewayErrorCode {
     UNAUTHORIZED(401, "未授权访问", "invalid_request_error", "invalid_api_key"),
     FORBIDDEN(403, "无权限执行该操作", "permission_error", "permission_denied"),
     NOT_FOUND(404, "请求的资源不存在", "invalid_request_error", "not_found"),
+    /**
+     * 请求体超过可缓冲上限。
+     * <p>
+     * 用 413 而不是 500：这是调用方送来的东西太大，不是网关自己坏了。
+     * 之前的实现让 Spring 的 {@code DataBufferLimitException} 落进兜底 handler，
+     * 对外表现为 {@code 500 internal_error}，客户端会误以为服务故障而去重试——重试一次还是太大。
+     */
+    PAYLOAD_TOO_LARGE(413, "请求体超过大小上限", "invalid_request_error", "request_too_large"),
     QUOTA_EXCEEDED(429, "配额不足或已超限", "rate_limit_error", "insufficient_quota"),
     PROVIDER_NOT_CONFIGURED(400, "Provider未配置", "invalid_request_error", "provider_not_configured"),
     PROVIDER_ADAPTER_NOT_FOUND(400, "Provider适配器不存在", "invalid_request_error", "provider_adapter_not_found"),

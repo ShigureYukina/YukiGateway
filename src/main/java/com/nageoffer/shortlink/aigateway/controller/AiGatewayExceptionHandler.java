@@ -7,9 +7,12 @@ import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorMapper;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayUpstreamException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.unit.DataSize;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.support.WebExchangeBindException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -32,8 +35,16 @@ public class AiGatewayExceptionHandler {
 
     private final AiGatewayProperties properties;
 
-    public AiGatewayExceptionHandler(AiGatewayProperties properties) {
+    /**
+     * 入站请求体上限（字节）。取 Spring 实际生效的配置值，而不是另设一份，
+     * 否则改 yml 里的 {@code spring.codec.max-in-memory-size} 会让错误消息说错数字。
+     */
+    private final DataSize maxInMemorySize;
+
+    public AiGatewayExceptionHandler(AiGatewayProperties properties,
+                                     @Value("${spring.codec.max-in-memory-size:256KB}") DataSize maxInMemorySize) {
         this.properties = properties;
+        this.maxInMemorySize = maxInMemorySize;
     }
 
     @ExceptionHandler(WebExchangeBindException.class)
@@ -92,6 +103,27 @@ public class AiGatewayExceptionHandler {
                 : AiGatewayErrorCode.BAD_REQUEST;
         String message = reason == null || reason.isBlank() ? errorCode.getMessage() : reason;
         return buildResponse(errorCode.getStatus(), errorCode.getType(), errorCode.getCode(), message, exchange, false);
+    }
+
+    /**
+     * 请求体过大要回 413，不能让它落进兜底 500。
+     * <p>
+     * {@code @RequestBody} 会先把整个请求体读进内存，超过 {@code spring.codec.max-in-memory-size}
+     * 就在解码阶段抛 {@link DataBufferLimitException}。此前它落进兜底 handler，
+     * 对外是 {@code 500 internal_error}——客户端会当成网关故障去重试，而重试一次还是太大。
+     * <p>
+     * 消息里带上实际上限：调用方才知道该拆小还是换路子，否则只有一句"太大了"。
+     */
+    @ExceptionHandler(DataBufferLimitException.class)
+    public ResponseEntity<AiGatewayErrorRespDTO> handlePayloadTooLarge(DataBufferLimitException ex, ServerWebExchange exchange) {
+        long limit = maxInMemorySize.toBytes();
+        String message = AiGatewayErrorCode.PAYLOAD_TOO_LARGE.getMessage() + "（上限 " + limit + " 字节）";
+        log.warn("request payload too large, requestId={}, limit={}, reason={}",
+                resolveRequestId(exchange), limit, ex.getMessage());
+        return buildResponse(AiGatewayErrorCode.PAYLOAD_TOO_LARGE.getStatus(),
+                AiGatewayErrorCode.PAYLOAD_TOO_LARGE.getType(),
+                AiGatewayErrorCode.PAYLOAD_TOO_LARGE.getCode(),
+                message, exchange, false);
     }
 
     @ExceptionHandler(Exception.class)

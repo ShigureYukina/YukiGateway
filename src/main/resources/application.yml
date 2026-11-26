@@ -1,9 +1,23 @@
 server:
   port: ${SERVER_PORT:8010}
+  # 优雅停机：收到 SIGTERM 后先停止接受新连接，把在途请求（含 SSE 流）跑完再退出。
+  # 不配的话默认立即关闭，正在收流的客户端会看到连接被硬切断——
+  # 对流式网关来说这是最容易被用户直接感知的一类"服务不可用"。
+  shutdown: graceful
 
 spring:
   application:
     name: short-link-ai-gateway
+  lifecycle:
+    # 在途请求的最长等待。单次上游调用配的是 read-timeout 60s，
+    # 这里放到 90s 让它有机会自然结束，而不是被停机流程砍断。
+    timeout-per-shutdown-phase: ${AI_GATEWAY_SHUTDOWN_TIMEOUT:90s}
+  # 入站请求体缓冲上限。WebFlux 默认只有 256KB，而一次对话请求（长上下文 + 多轮历史）
+  # 很容易超过；超限会抛 DataBufferLimitException，由异常处理器折叠为 413。
+  # 与出站响应上限（WebClientConfiguration 的 16MB）对齐：同一个对话，客户端发上来的
+  # 内容不会比上游返回的少，入站比出站还小是说不通的。
+  codec:
+    max-in-memory-size: ${AI_GATEWAY_MAX_REQUEST_BYTES:16MB}
   config:
     # Nacos 配置中心（可选）：optional: 前缀保证 Nacos 不可达时只告警、照常启动；
     # Nacos 上同名键会覆盖本文件的值（Nacos > yml），更高的 DB/环境变量优先级见 runtime 包

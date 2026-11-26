@@ -74,7 +74,7 @@ class AiChannelHealthControllerTest {
 
         webTestClient = WebTestClient.bindToController(
                         new AiChannelHealthController(channelProbeService, channelHealthRegistry, properties))
-                .controllerAdvice(new AiGatewayExceptionHandler(properties))
+                .controllerAdvice(new AiGatewayExceptionHandler(properties, org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
     }
 
@@ -264,7 +264,7 @@ class AiChannelHealthControllerTest {
     private Map<String, Object> renderWith(ChannelHealthRegistry registry, ChannelProbeService probeService) {
         WebTestClient client = WebTestClient.bindToController(
                         new AiChannelHealthController(probeService, registry, properties))
-                .controllerAdvice(new AiGatewayExceptionHandler(properties))
+                .controllerAdvice(new AiGatewayExceptionHandler(properties, org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
         return client.get()
                 .uri("/v1/routing/channels/health")

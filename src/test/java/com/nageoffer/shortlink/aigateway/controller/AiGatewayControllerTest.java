@@ -31,7 +31,7 @@ class AiGatewayControllerTest {
         apiKeyAuthService = Mockito.mock(ApiKeyAuthService.class);
         Mockito.when(apiKeyAuthService.authenticate(any())).thenReturn(new TenantContext("tenant-a", "app-a", "key-a"));
         webTestClient = WebTestClient.bindToController(new AiGatewayController(aiGatewayService, apiKeyAuthService))
-                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
+                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
     }
 

@@ -76,7 +76,7 @@ class MultiTenantGatewayFlowTest {
         ApiKeyAuthService authService = new ApiKeyAuthService(properties);
 
         WebTestClient client = WebTestClient.bindToController(new AiGatewayController(service, authService))
-                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
+                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
 
         client.post()
@@ -113,7 +113,7 @@ class MultiTenantGatewayFlowTest {
         ApiKeyAuthService authService = new ApiKeyAuthService(properties);
 
         WebTestClient client = WebTestClient.bindToController(new AiGatewayController(service, authService))
-                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
+                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
 
         client.post()
@@ -169,7 +169,7 @@ class MultiTenantGatewayFlowTest {
         ApiKeyAuthService authService = new ApiKeyAuthService(properties);
 
         WebTestClient client = WebTestClient.bindToController(new AiGatewayController(service, authService))
-                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
+                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
 
         client.post()

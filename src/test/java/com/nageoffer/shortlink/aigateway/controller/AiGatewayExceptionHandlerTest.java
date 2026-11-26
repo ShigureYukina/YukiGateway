@@ -25,7 +25,7 @@ class AiGatewayExceptionHandlerTest {
     @BeforeEach
     void setUp() {
         webTestClient = WebTestClient.bindToController(new ThrowingTestController())
-                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
+                .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
     }
 
@@ -107,6 +107,21 @@ class AiGatewayExceptionHandlerTest {
                 .jsonPath("$.message").isEqualTo("boom");
     }
 
+    @Test
+    void shouldReturn413InsteadOf500WhenRequestBodyExceedsBufferLimit() {
+        // 请求体过大是调用方的问题，不是网关故障。
+        // 回 500 会让客户端误以为服务端坏了而重试，而重试一次还是同样大。
+        webTestClient.post()
+                .uri("/test/too-large")
+                .exchange()
+                .expectStatus().isEqualTo(413)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(413)
+                .jsonPath("$.error.code").isEqualTo("request_too_large")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error")
+                .jsonPath("$.message").value(org.hamcrest.Matchers.containsString("262144"));
+    }
+
     @RestController
     @RequestMapping("/test")
     static class ThrowingTestController {
@@ -129,6 +144,13 @@ class AiGatewayExceptionHandlerTest {
         @PostMapping("/generic")
         Mono<String> generic() {
             return Mono.error(new IllegalStateException("boom"));
+        }
+
+        /** 模拟解码阶段撞上 max-in-memory 上限：真实场景由 @RequestBody 在超限时抛出。 */
+        @PostMapping("/too-large")
+        Mono<String> tooLarge() {
+            return Mono.error(new org.springframework.core.io.buffer.DataBufferLimitException(
+                    "Exceeded limit on max bytes to buffer : 262144"));
         }
 
         @GetMapping("/needs-param")

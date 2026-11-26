@@ -126,7 +126,7 @@ class AiModelsControllerTest {
                         TenantConfigQueryService.fallbackOnly(properties),
                         Mockito.mock(ModelCatalogSyncService.class),
                         Mockito.mock(ProviderRoutingService.class)))
-                .controllerAdvice(new AiGatewayExceptionHandler(properties))
+                .controllerAdvice(new AiGatewayExceptionHandler(properties, org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
 
         unauthenticatedClient.get()
