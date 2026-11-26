@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.LongSupplier;
 
 /**
  * 渠道 Key 池：同一渠道多把 Key 轮换，并把"打坏的 Key"暂时摘出去。
@@ -41,11 +42,37 @@ public class ProviderKeyPoolService {
      */
     private static final long COOLDOWN_MILLIS = 60_000L;
 
+    /**
+     * 冷却到期后，每隔多久放一个请求去试探。
+     * <p>
+     * 冷却到期不等于这把 Key 就好了——限流窗口可能还没真正过去。若到期瞬间把全量流量放回，
+     * 刚恢复的 Key 会被立刻打回冷却，池子在"全好"与"全坏"之间来回跳。
+     * 这里用「时间闸门」而不是「试探名额」：名额会被消耗，一旦试探请求中途取消
+     * （客户端断连、上游超时）名额就白扣了；时间闸门只看上次放行时刻，不依赖请求是否走完。
+     */
+    private static final long PROBE_INTERVAL_MILLIS = 1_000L;
+
     private final Map<String, KeyState> keyStates = new ConcurrentHashMap<>();
 
+    /** 时钟：测试可替换，避免靠 sleep 等冷却到期。 */
+    private final LongSupplier clock;
+
+    public ProviderKeyPoolService() {
+        this(System::currentTimeMillis);
+    }
+
+    ProviderKeyPoolService(LongSupplier clock) {
+        this.clock = clock;
+    }
+
     /**
-     * 从候选 Key 中加权随机挑一把。<b>优先跳过冷却中的 Key</b>；
-     * 全都冷却时退化为在冷却池里挑，避免整个渠道被误判为不可用。
+     * 从候选 Key 中加权随机挑一把。候选分三层，优先级从高到低：
+     * <ol>
+     *   <li><b>健康</b>：从未失败，或失败后已被成功重置；</li>
+     *   <li><b>可试探</b>：冷却已到期，且距上次试探已过一个 {@link #PROBE_INTERVAL_MILLIS}；</li>
+     *   <li><b>冷却中</b>：全都在冷却时才退化到这里，避免整个渠道被判死。</li>
+     * </ol>
+     * 只要存在健康 Key 就绝不会选到后两层——试探只在没有更好选择时发生。
      */
     public AiGatewayProperties.ProviderApiKey select(String tenantId,
                                                      String provider,
@@ -61,10 +88,38 @@ public class ProviderKeyPoolService {
         if (usable.isEmpty()) {
             return null;
         }
-        List<AiGatewayProperties.ProviderApiKey> healthy = usable.stream()
-                .filter(key -> !isCooling(stateKey(tenantId, provider, keyIdOf(key))))
-                .toList();
-        return weightedPick(healthy.isEmpty() ? usable : healthy);
+
+        long now = clock.getAsLong();
+        List<AiGatewayProperties.ProviderApiKey> healthy = new ArrayList<>();
+        List<AiGatewayProperties.ProviderApiKey> probeable = new ArrayList<>();
+        for (AiGatewayProperties.ProviderApiKey key : usable) {
+            KeyState state = keyStates.get(stateKey(tenantId, provider, keyIdOf(key)));
+            if (state == null || state.coolingUntil() == 0L) {
+                // 从未失败过，或失败后已被成功重置：真正的健康 Key
+                healthy.add(key);
+            } else if (state.isCooling(now)) {
+                // 仍在冷却期，本轮不放行
+                continue;
+            } else if (state.tryAcquireProbe(now)) {
+                // 冷却已到期且抢到试探闸门
+                probeable.add(key);
+            }
+        }
+
+        // 试探优先：冷却刚到期的那一把先拿一个请求去验证。
+        // 若让健康 Key 绝对优先，试探名额永远轮不到——池里只要还有好 Key，
+        // 坏 Key 就再也不会被验证，只能等到全部冷却时才复活。
+        if (!probeable.isEmpty()) {
+            AiGatewayProperties.ProviderApiKey probed = weightedPick(probeable);
+            log.info("provider key probe after cooldown: provider={}, keyId={}",
+                    provider, keyIdOf(probed));
+            return probed;
+        }
+        if (!healthy.isEmpty()) {
+            return weightedPick(healthy);
+        }
+        // 全都在冷却：宁可冒险也不返回 null，否则整个渠道被判死，反而放大故障
+        return weightedPick(usable);
     }
 
     /**
@@ -98,7 +153,7 @@ public class ProviderKeyPoolService {
             return;
         }
         KeyState state = keyStates.computeIfAbsent(stateKey(tenantId, provider, keyId), key -> new KeyState());
-        int failures = state.recordFailure();
+        int failures = state.recordFailure(clock.getAsLong());
         if (failures >= FAILURE_THRESHOLD) {
             log.warn("provider key cooling down: provider={}, keyId={}, failures={}, reason={}",
                     provider, keyId, failures, error == null ? null : error.getMessage());
@@ -110,22 +165,18 @@ public class ProviderKeyPoolService {
      */
     public Map<String, Object> describe() {
         Map<String, Object> result = new LinkedHashMap<>();
+        long now = clock.getAsLong();
         keyStates.forEach((key, state) -> {
             if (state.failureCount() == 0) {
                 return;
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("failures", state.failureCount());
-            row.put("cooling", state.isCooling());
+            row.put("cooling", state.isCooling(now));
             row.put("coolingUntil", state.coolingUntil());
             result.put(key, row);
         });
         return result;
-    }
-
-    private boolean isCooling(String stateKey) {
-        KeyState state = keyStates.get(stateKey);
-        return state != null && state.isCooling();
     }
 
     private AiGatewayProperties.ProviderApiKey weightedPick(List<AiGatewayProperties.ProviderApiKey> keys) {
@@ -180,10 +231,14 @@ public class ProviderKeyPoolService {
 
         private long coolingUntilMillis;
 
-        private synchronized int recordFailure() {
+        /** 上次放行试探的时刻；0 表示冷却到期后还没试探过。 */
+        private long lastProbeMillis;
+
+        private synchronized int recordFailure(long now) {
             failureCount++;
             if (failureCount >= FAILURE_THRESHOLD) {
-                coolingUntilMillis = System.currentTimeMillis() + COOLDOWN_MILLIS;
+                coolingUntilMillis = now + COOLDOWN_MILLIS;
+                lastProbeMillis = 0L;
             }
             return failureCount;
         }
@@ -191,10 +246,26 @@ public class ProviderKeyPoolService {
         private synchronized void reset() {
             failureCount = 0;
             coolingUntilMillis = 0L;
+            lastProbeMillis = 0L;
         }
 
-        private synchronized boolean isCooling() {
-            return coolingUntilMillis > System.currentTimeMillis();
+        private synchronized boolean isCooling(long now) {
+            return coolingUntilMillis > now;
+        }
+
+        /**
+         * 冷却到期后每隔 {@link #PROBE_INTERVAL_MILLIS} 放一个请求过去。
+         * 抢到返回 true 并记下时刻，抢不到返回 false。
+         */
+        private synchronized boolean tryAcquireProbe(long now) {
+            if (coolingUntilMillis == 0L || coolingUntilMillis > now) {
+                return false;
+            }
+            if (lastProbeMillis != 0L && now - lastProbeMillis < PROBE_INTERVAL_MILLIS) {
+                return false;
+            }
+            lastProbeMillis = now;
+            return true;
         }
 
         private synchronized int failureCount() {

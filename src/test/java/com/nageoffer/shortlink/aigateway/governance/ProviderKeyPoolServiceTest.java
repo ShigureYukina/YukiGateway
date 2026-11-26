@@ -141,4 +141,145 @@ class ProviderKeyPoolServiceTest {
         key.setWeight(weight);
         return key;
     }
+
+    // ---- 冷却到期后的试探：用可控时钟推进，不靠 sleep ----
+
+    /** 时钟可推进的夹具，验证冷却与试探不需要真的等 60 秒。 */
+    private static final class ManualClock {
+
+        private long millis = 1_000_000L;
+
+        long value() {
+            return millis;
+        }
+
+        void advance(long delta) {
+            millis += delta;
+        }
+    }
+
+    @Test
+    void shouldNotRestoreFullTrafficImmediatelyWhenCooldownExpires() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "invalid api key", false);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+
+        // 冷却刚到期：只放一个试探，其余请求继续走好 Key
+        clock.advance(60_001L);
+        int probeHits = 0;
+        for (int i = 0; i < 50; i++) {
+            if ("k1".equals(service.keyIdOf(service.select("t1", "openai", pool)))) {
+                probeHits++;
+            }
+        }
+        Assertions.assertEquals(1, probeHits, "冷却到期后应只放一个试探请求，实际放了 " + probeHits);
+
+        // 再过一个探测间隔：又放一个
+        clock.advance(1_001L);
+        probeHits = 0;
+        for (int i = 0; i < 50; i++) {
+            if ("k1".equals(service.keyIdOf(service.select("t1", "openai", pool)))) {
+                probeHits++;
+            }
+        }
+        Assertions.assertEquals(1, probeHits, "过一个探测间隔后应再放一个试探");
+    }
+
+    @Test
+    void shouldRestoreKeyImmediatelyAfterProbeSucceeds() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "invalid api key", false);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+
+        clock.advance(60_001L);
+        // 试探请求成功：整把 Key 转正，不再受限速闸门
+        service.reportSuccess("t1", "openai", "k1");
+
+        List<String> selected = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            selected.add(service.keyIdOf(service.select("t1", "openai", pool)));
+        }
+        Assertions.assertTrue(selected.contains("k1"), "试探成功后 Key 应恢复正常，不再只放一个");
+        Assertions.assertFalse(service.describe().containsKey("t1|openai|k1"),
+                "成功后应清空失败状态");
+    }
+
+    @Test
+    void shouldNotProbeWhileStillCooling() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "invalid api key", false);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+
+        // 冷却期内一个都不放
+        clock.advance(30_000L);
+        for (int i = 0; i < 50; i++) {
+            Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)));
+        }
+    }
+
+    @Test
+    void shouldProbeOnlyOnceEvenWhenHealthyKeyIsAvailable() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "invalid api key", false);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+
+        // 冷却到期后，即使池里还有健康 Key，也要给刚恢复的那把一次验证机会；
+        // 否则它永远不会被验证，只能等全部冷却时才复活。
+        // 但验证机会只有一个——剩余流量继续走健康 Key，不能全量放回。
+        clock.advance(60_001L);
+        int probeHits = 0;
+        for (int i = 0; i < 100; i++) {
+            if ("k1".equals(service.keyIdOf(service.select("t1", "openai", pool)))) {
+                probeHits++;
+            }
+        }
+        Assertions.assertEquals(1, probeHits, "待试探的 Key 只该拿到一个请求，实际 " + probeHits);
+    }
+
+    @Test
+    void shouldRetryProbeOnNextIntervalAfterProbeFailsAgain() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "invalid api key", false);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+
+        clock.advance(60_001L);
+        // 试探失败：重新进入冷却，下一个探测间隔也不放
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        clock.advance(1_001L);
+        for (int i = 0; i < 30; i++) {
+            Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)),
+                    "试探失败后应重新冷却，不在探测间隔外放行");
+        }
+    }
+
+    @Test
+    void shouldStillServeWhenAllKeysAreCoolingAndPastCooldown() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException overloaded = new AiGatewayUpstreamException(429, "rate limited", true);
+        for (String id : List.of("k1", "k2")) {
+            service.reportFailure("t1", "openai", id, overloaded);
+            service.reportFailure("t1", "openai", id, overloaded);
+        }
+
+        // 全部冷却且都已到期：仍是"至少给一个"，不能返回 null
+        clock.advance(60_001L);
+        Assertions.assertNotNull(service.select("t1", "openai", pool));
+    }
 }
