@@ -7,6 +7,8 @@ import com.nageoffer.shortlink.aigateway.routing.ChannelHealthRegistry;
 import com.nageoffer.shortlink.aigateway.routing.RouteCandidates;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigVersions;
 import com.nageoffer.shortlink.aigateway.sync.UpstreamModelProbe;
+import com.nageoffer.shortlink.aigateway.upstream.ProbeErrorType;
+import com.nageoffer.shortlink.aigateway.upstream.ProbeOutcome;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;

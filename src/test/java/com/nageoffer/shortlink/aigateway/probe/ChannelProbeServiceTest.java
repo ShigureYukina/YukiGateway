@@ -5,6 +5,8 @@ import com.nageoffer.shortlink.aigateway.persistence.repository.ProviderHealthRe
 import com.nageoffer.shortlink.aigateway.routing.ChannelHealthRegistry;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigVersions;
 import com.nageoffer.shortlink.aigateway.sync.UpstreamModelProbe;
+import com.nageoffer.shortlink.aigateway.upstream.ProbeErrorType;
+import com.nageoffer.shortlink.aigateway.upstream.ProbeOutcome;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

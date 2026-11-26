@@ -1,4 +1,4 @@
-package com.nageoffer.shortlink.aigateway.probe;
+package com.nageoffer.shortlink.aigateway.upstream;
 
 import java.util.List;
 
