@@ -432,7 +432,12 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -w /app <maven-ima
 - [x] 增加 Testcontainers 集成测试（Redis）—— `AiGatewayMetricsRecorderRedisIntegrationTest`
 - [x] 补充 Prometheus + Grafana 可视化面板 —— `docker compose up -d` 后 Prometheus :9090、Grafana :3000
       （`admin`/`admin`，仅本地）；看板与数据源自动 provision
-- [ ] 增加真实上游 smoke test（受控 key / 限额）
+- [x] 增加真实上游 smoke test（受控 key / 限额）
+      已对 OpenAI 兼容第三方上游（Octopus，`free-models`）跑通：非流式、流式 SSE、
+      流式末块 usage、`/v1/models`、模型自动发现五项全通过。
+      验证要点：上游回传的 model 名与请求名不同时原样透传；配额三窗口记账
+      精确等于上游 `total_tokens`（实测 170 = 170）；流式末块必须带 usage，
+      否则结算只能按预扣额度落账。
 - [x] 输出性能基线（P95、错误率、吞吐）
 - [x] 故障注入（上游 500 / 429 / 不回包）下的网关表现
       （该次采集 CPU 限到 4 核，绝对吞吐不可与性能基线并列；跨供应商回退仍未覆盖）
