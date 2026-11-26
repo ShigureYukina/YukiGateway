@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
 
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -61,7 +62,21 @@ public class WebClientConfiguration {
 
     private HttpClient httpClient(AiGatewayProperties properties) {
         Duration readTimeout = properties.getTimeoutRetry().getReadTimeout();
-        return HttpClient.create()
+        // 连接池显式配置。不配时 Reactor Netty 对同一目标的上限是
+        // max(CPU 核数 * 2, 16)——两核容器只有 16 个连接，并发一过就开始排队；
+        // 排队等不到连接会表现为连接超时，进而被熔断器记成"上游失败"。
+        // 本机 12 核实测：并发 5 全通，并发 20 开始大批失败，正好卡在这个默认值上。
+        // 上游是 LLM，一次调用占住连接几十秒，连接数必须按并发配而不是按核数。
+        ConnectionProvider connectionProvider = ConnectionProvider.builder("ai-gateway-upstream")
+                .maxConnections(Math.max(properties.getUpstream().getMaxConnections(), 16))
+                // 取连接的最长等待。超过说明池子真的打满了，此时快速失败比无限排队好：
+                // 排队中的请求既占着下游连接、又拿不到上游结果，最后两头一起超时。
+                .pendingAcquireTimeout(Duration.ofMillis(
+                        Math.max(properties.getUpstream().getPendingAcquireTimeoutMillis(), 100)))
+                // 空闲连接回收：LLM 调用有明显的峰谷，谷时把连接还回去
+                .maxIdleTime(Duration.ofSeconds(30))
+                .build();
+        return HttpClient.create(connectionProvider)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS,
                         Math.toIntExact(properties.getTimeoutRetry().getConnectTimeout().toMillis()))
                 .doOnConnected(connection -> connection.addHandlerLast(

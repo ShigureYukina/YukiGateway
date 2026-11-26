@@ -62,6 +62,21 @@ class AiGatewayExceptionHandlerTest {
     }
 
     @Test
+    void shouldReturn503WithRetryAfterWhenCircuitIsOpen() {
+        // 熔断是保护机制生效，不是网关内部故障：此前落进兜底 handler 回 500，
+        // 客户端会当成网关 bug 去重试，而熔断窗口内重试必然还是失败。
+        webTestClient.post()
+                .uri("/test/circuit-open")
+                .exchange()
+                .expectStatus().isEqualTo(503)
+                .expectHeader().exists("Retry-After")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(503)
+                .jsonPath("$.error.code").isEqualTo("upstream_temporarily_unavailable")
+                .jsonPath("$.error.type").isEqualTo("api_error");
+    }
+
+    @Test
     void shouldHandleValidationException() {
         webTestClient.post()
                 .uri("/test/validate")
@@ -162,6 +177,14 @@ class AiGatewayExceptionHandlerTest {
         Mono<String> providerRateLimited() {
             return Mono.error(new AiGatewayClientException(
                     AiGatewayErrorCode.PROVIDER_RATE_LIMITED, "上游渠道限流（重试已达上限）"));
+        }
+
+        @PostMapping("/circuit-open")
+        Mono<String> circuitOpen() {
+            io.github.resilience4j.circuitbreaker.CircuitBreaker breaker =
+                    io.github.resilience4j.circuitbreaker.CircuitBreaker.ofDefaults("provider-openai");
+            return Mono.error(io.github.resilience4j.circuitbreaker.CallNotPermittedException
+                    .createCallNotPermittedException(breaker));
         }
     }
 }

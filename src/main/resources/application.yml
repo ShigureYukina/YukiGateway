@@ -151,6 +151,13 @@ short-link:
   ai-gateway:
     upstream:
       default-provider: openai
+      # 出站连接池。不配时用 Reactor Netty 默认值 max(CPU核数*2, 16)：
+      # 两核容器只有 16 个连接，并发一过就排队，排队超时会被熔断器记成上游失败。
+      # 上游是 LLM，一次调用占住连接几十秒，这个数按并发调用数估，不按核数。
+      max-connections: ${AI_GATEWAY_UPSTREAM_MAX_CONNECTIONS:256}
+      # 取连接的最长等待，超时快速失败。必须明显小于 read-timeout（60s），
+      # 否则等到客户端都超时了才放弃，期间白占一条下游连接。
+      pending-acquire-timeout-millis: ${AI_GATEWAY_UPSTREAM_PENDING_ACQUIRE_MS:10000}
       provider-base-url:
         openai: https://api.openai.com
         claude: https://api.anthropic.com

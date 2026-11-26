@@ -6,6 +6,7 @@ import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorMapper;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayUpstreamException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.buffer.DataBufferLimitException;
@@ -124,6 +125,43 @@ public class AiGatewayExceptionHandler {
                 AiGatewayErrorCode.PAYLOAD_TOO_LARGE.getType(),
                 AiGatewayErrorCode.PAYLOAD_TOO_LARGE.getCode(),
                 message, exchange, false);
+    }
+
+    /**
+     * 熔断器拒绝调用：这是保护机制生效，不是"未处理的异常"。
+     * <p>
+     * 此前它落进兜底 handler，对外是 {@code 500 internal_error}，日志打 ERROR 带完整堆栈。
+     * 三处都不对：
+     * <ul>
+     *   <li><b>状态码</b>：熔断意味着"上游暂时不可用"，语义是 503。回 500 会让客户端
+     *       当成网关自身的 bug，去重试同一个请求，而熔断窗口内重试必然还是失败；</li>
+     *   <li><b>Retry-After</b>：503 必须带退避提示。不给的话客户端只能盲目重试，
+     *       正是熔断想避免的那件事；</li>
+     *   <li><b>日志级别</b>：熔断触发是预期行为，用 ERROR 打堆栈会在故障期间把日志刷满，
+     *       真正需要关注的错误反而被淹没。</li>
+     * </ul>
+     * 实测触发条件：半开状态只放 5 个请求（{@code permitted-number-of-calls-in-half-open-state}），
+     * 并发一过，第 6 个起全部走这里。
+     */
+    @ExceptionHandler(CallNotPermittedException.class)
+    public ResponseEntity<AiGatewayErrorRespDTO> handleCircuitOpen(CallNotPermittedException ex,
+                                                                   ServerWebExchange exchange) {
+        log.warn("circuit breaker rejected call, requestId={}, breaker={}",
+                resolveRequestId(exchange), ex.getCausingCircuitBreakerName());
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE);
+        long retryAfter = resolveRetryAfterSeconds();
+        if (retryAfter > 0) {
+            builder.header(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfter));
+        }
+        return builder.body(AiGatewayErrorRespDTO.builder()
+                .status(HttpStatus.SERVICE_UNAVAILABLE.value())
+                .message("上游通道暂不可用，请稍后重试")
+                .error(AiGatewayErrorRespDTO.ErrorDetail.builder()
+                        .message("上游通道暂不可用，请稍后重试")
+                        .type("api_error")
+                        .code("upstream_temporarily_unavailable")
+                        .build())
+                .build());
     }
 
     @ExceptionHandler(Exception.class)

@@ -107,6 +107,25 @@ public class AiGatewayProperties {
          */
         @Valid
         private KeyPoolSync keyPoolSync = new KeyPoolSync();
+
+        /**
+         * 出站连接池上限（每实例）。
+         * <p>
+         * 不配时用的是 Reactor Netty 的默认值 {@code max(CPU 核数 * 2, 16)}——两核容器只有 16 个，
+         * 并发稍微一过就排队，排队超时会被熔断器记成上游失败。上游是 LLM，
+         * 一次调用占住连接几十秒，这个数必须按<b>并发调用数</b>估算，不能按核数。
+         * <p>
+         * 估算方式：峰值并发 × 1.2（留余量）。256 覆盖单实例 200 并发的 LLM 调用场景。
+         */
+        private int maxConnections = 256;
+
+        /**
+         * 从连接池取连接的最长等待。超过即快速失败，而不是无限排队。
+         * <p>
+         * 这个值要明显小于 read-timeout（60s）：等到 60 秒才放弃，客户端早已超时，
+         * 期间还白占着一条下游连接。
+         */
+        private long pendingAcquireTimeoutMillis = 10_000L;
     }
 
     /**
