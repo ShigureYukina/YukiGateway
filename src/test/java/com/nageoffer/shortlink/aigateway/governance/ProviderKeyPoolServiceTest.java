@@ -431,4 +431,59 @@ class ProviderKeyPoolServiceTest {
             Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)));
         }
     }
+
+    // ---- 状态表不能无界增长：键里含租户维度，租户数是外部输入的 ----
+
+    @Test
+    void shouldDropRecordAfterSuccess() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "bad", false);
+
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        Assertions.assertTrue(service.describe().containsKey("t1|openai|k1"));
+
+        // 成功后这条记录已无信息量，应当直接消失而不是留一条全零的
+        service.reportSuccess("t1", "openai", "k1");
+        Assertions.assertFalse(service.describe().containsKey("t1|openai|k1"));
+    }
+
+    @Test
+    void shouldPruneStaleRecordsThatNeverRecovered() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        AiGatewayUpstreamException badGateway = new AiGatewayUpstreamException(500, "boom", true);
+
+        // 撞一次但没到冷却阈值，之后再没被选中过：reportSuccess 永远不会来
+        service.reportFailure("tenant-a", "openai", "k1", badGateway);
+        service.reportFailure("tenant-b", "openai", "k1", badGateway);
+        Assertions.assertEquals(2, service.describe().size());
+
+        // 超过两个冷却周期后清理
+        clock.advance(60_000L * 2 + 1_000L);
+        service.pruneStaleStates();
+        Assertions.assertTrue(service.describe().isEmpty(), "长期没有活动的记录应被清掉");
+    }
+
+    @Test
+    void shouldNotPruneRecordThatIsStillCooling() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "bad", false);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+
+        // 冷却中每轮 select 都会读到它，清理不该把一把已知坏的 Key 放回池子。
+        // 总推进量必须留在 60s 冷却期之内，否则测的就不是"冷却中"了
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        for (int round = 0; round < 5; round++) {
+            for (int i = 0; i < 10; i++) {
+                service.select("t1", "openai", pool);
+            }
+            clock.advance(10_000L);
+            service.pruneStaleStates();
+        }
+        Assertions.assertTrue(service.describe().containsKey("t1|openai|k1"), "冷却中的记录不能清");
+        Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)));
+    }
 }

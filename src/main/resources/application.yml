@@ -8,6 +8,18 @@ server:
 spring:
   application:
     name: short-link-ai-gateway
+  # 定时任务调度器。默认只有 1 个线程，7 个 @Scheduled 任务会串行排队——
+  # Key 池同步每 2 秒跑一次且要访问 Redis，Redis 一慢就会把渠道探测（5 分钟一轮）、
+  # 价格同步、运行时配置轮询全部堵在后面。这不是理论问题：
+  # 一个慢任务的耗时直接加到所有其他任务的周期上。
+  task:
+    scheduling:
+      pool:
+        size: ${AI_GATEWAY_SCHEDULER_POOL_SIZE:4}
+      thread-name-prefix: gateway-sched-
+      shutdown:
+        await-termination: true
+        await-termination-period: 10s
   lifecycle:
     # 在途请求的最长等待。单次上游调用配的是 read-timeout 60s，
     # 这里放到 90s 让它有机会自然结束，而不是被停机流程砍断。

@@ -6,6 +6,7 @@ import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayUpstreamException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -118,7 +119,11 @@ public class ProviderKeyPoolService {
                 // 从未失败过，或失败后已被成功重置：真正的健康 Key
                 healthy.add(key);
             } else if (state.isCooling(now)) {
-                // 仍在冷却期，本轮不放行
+                // 仍在冷却期，本轮不放行。但要记一次"被读过"：
+                // 冷却中的记录每次 select 都会被读到，不更新这个时刻，
+                // 过期的判定就只看最后失败时刻，冷却还没结束就可能被 prune 清掉——
+                // 清掉等于把一把已知坏的 Key 当健康的重来一遍。
+                state.touch(now);
                 continue;
             } else if (tryAcquireProbe(stateKey, state, now)) {
                 // 冷却已到期且抢到试探闸门
@@ -168,10 +173,15 @@ public class ProviderKeyPoolService {
         // 远端有记录也要推：本实例可能只拉到过别人的冷却、自己从未计过失败，
         // 不推的话远端那条旧记录会一直留着，这把 Key 就被永久压在每秒一个试探的闸门后面。
         boolean hadRecord = state.failureCount() > 0 || state.coolingUntil() != 0L || remoteOf(stateKey) != null;
-        state.reset();
+        state.reset(clock.getAsLong());
         if (hadRecord) {
             publishState(stateKey, state);
         }
+        // 状态已回到"全零"且已通知完，本地这条记录就没有信息量了。
+        // 不移除的话，keyStates 会按 (租户 × provider × keyId) 无界增长：
+        // Key 是固定的几把，但租户数是外部输入的，一个长跑的网关迟早把它撑爆。
+        // 下次再失败会重新 computeIfAbsent 建一条，行为不变。
+        keyStates.remove(stateKey, state);
     }
 
     /**
@@ -222,6 +232,28 @@ public class ProviderKeyPoolService {
             result.put(key, row);
         });
         return result;
+    }
+
+    /**
+     * 清掉已经没有信息量的记录。
+     * <p>
+     * 光靠 {@code reportSuccess} 清理不够：一把 Key 失败一两次、没到冷却阈值之后
+     * 就再也没被选中过，"成功"永远不会到来，那条记录就会永久留着。
+     * keyStates 的键包含租户维度，而租户数是外部输入的，长跑下去必然无界增长。
+     * <p>
+     * 清理间隔取冷却时长的一半：更密没有收益（记录本来就要留够一个冷却周期），
+     * 更疏则残留会多留一会儿。
+     */
+    @Scheduled(fixedDelayString = "${short-link.ai-gateway.upstream.key-pool-sync.prune-interval:PT30S}")
+    public void pruneStaleStates() {
+        long now = clock.getAsLong();
+        long staleAfter = COOLDOWN_MILLIS * 2;
+        int before = keyStates.size();
+        keyStates.entrySet().removeIf(entry -> entry.getValue().isStale(now, staleAfter));
+        int removed = before - keyStates.size();
+        if (removed > 0) {
+            log.debug("pruned {} stale provider key states, {} remaining", removed, keyStates.size());
+        }
     }
 
     private AiGatewayProperties.ProviderApiKey weightedPick(List<AiGatewayProperties.ProviderApiKey> keys) {
@@ -327,8 +359,17 @@ public class ProviderKeyPoolService {
         /** 上次放行试探的时刻；0 表示冷却到期后还没试探过。 */
         private long lastProbeMillis;
 
+        /**
+         * 最后一次状态变化的时刻，用于过期清理。
+         * <p>
+         * 只失败了一两次、没到冷却阈值就再没动静的记录，靠 {@code reportSuccess} 清不掉
+         * （那把 Key 可能再也不被选到）。没有这个字段，这类"半残"记录会永久占着内存。
+         */
+        private long lastTouchedMillis;
+
         private synchronized int recordFailure(long now) {
             failureCount++;
+            lastTouchedMillis = now;
             if (failureCount >= FAILURE_THRESHOLD) {
                 coolingUntilMillis = now + COOLDOWN_MILLIS;
                 lastProbeMillis = 0L;
@@ -336,10 +377,30 @@ public class ProviderKeyPoolService {
             return failureCount;
         }
 
-        private synchronized void reset() {
+        private synchronized void reset(long now) {
+            // 特意不动 lastTouchedMillis 的语义：它回答的是"这条记录多久没被碰过"，
+            // 被成功重置也算碰过一次，从这一刻起重新计时
             failureCount = 0;
             coolingUntilMillis = 0L;
             lastProbeMillis = 0L;
+            lastTouchedMillis = now;
+        }
+
+        /**
+         * 这条记录是否可以删掉了。
+         * <p>
+         * 判据只有「距最后一次活动是否够久」这一条，不掺计数与冷却：
+         * 计数为 0 的记录同样占位（一个租户撞一次 500 就建一条，之后再没被选到），
+         * 而"计数非 0 就别删"会让它们永远留着。冷却中的记录会在冷却期内被
+         * {@code select} 反复读取，{@code lastTouchedMillis} 自然会跟着更新，不会被误删。
+         */
+        private synchronized boolean isStale(long now, long staleAfterMillis) {
+            return lastTouchedMillis != 0L && now - lastTouchedMillis >= staleAfterMillis;
+        }
+
+        /** 记一次"被读过"，避免冷却中的记录在冷却结束前被 prune 清掉。 */
+        private synchronized void touch(long now) {
+            lastTouchedMillis = now;
         }
 
         /**
@@ -355,6 +416,9 @@ public class ProviderKeyPoolService {
             state.failureCount = remote.coolingUntilMillis() == 0L ? 0 : FAILURE_THRESHOLD;
             state.coolingUntilMillis = remote.coolingUntilMillis();
             state.lastProbeMillis = remote.lastProbeMillis();
+            // 恢复出来的记录也要有活动时刻，否则 isStale 永远为假、这条记录删不掉。
+            // 这里没法用注入的 clock（静态方法），用系统时钟的偏差在"清理迟到片刻"这个量级上无所谓
+            state.lastTouchedMillis = System.currentTimeMillis();
             return state;
         }
 
