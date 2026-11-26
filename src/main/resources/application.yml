@@ -167,6 +167,14 @@ short-link:
       model-alias:
         gpt-4o-mini-compatible: openai:gpt-4o-mini
         claude-3-5-sonnet-compatible: claude:claude-3-5-sonnet-latest
+      # Key 池冷却状态的跨实例同步。单实例部署保持 false —— 开着只会白多一次 Redis 往返；
+      # 多实例部署打开，否则每个实例都要自己撞一遍同一把坏 Key 才会把它关进冷却。
+      key-pool-sync:
+        enabled: ${AI_GATEWAY_KEY_POOL_SYNC_ENABLED:false}
+        # 拉取间隔直接决定"别的实例刚冷却了这把 Key，本实例多久后才知道"
+        pull-interval: ${AI_GATEWAY_KEY_POOL_SYNC_PULL:PT2S}
+        # 需明显大于冷却时长（60s），否则键先过期、远端以为没事
+        state-ttl: ${AI_GATEWAY_KEY_POOL_SYNC_TTL:PT10M}
     timeout-retry:
       connect-timeout: 5s
       read-timeout: 60s

@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
@@ -145,7 +146,7 @@ class UpstreamRateLimitExhaustionTest {
     @Test
     void shouldSurfaceProviderRateLimitedInsteadOfGatewayTimeout() {
         AiGatewayClientException exception = Assertions.assertThrows(AiGatewayClientException.class,
-                () -> service.chatCompletion(request(), httpRequest(), tenantContext()).block());
+                () -> service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), tenantContext()).block());
 
         Assertions.assertEquals(AiGatewayErrorCode.PROVIDER_RATE_LIMITED, exception.getErrorCode(),
                 "上游一直 429 时应对外报限流，而不是 504 网关超时");
@@ -178,16 +179,5 @@ class UpstreamRateLimitExhaustionTest {
 
     private TenantContext tenantContext() {
         return new TenantContext("tenant-a", "app-a", "key-a");
-    }
-
-    private AiChatCompletionReqDTO request() {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel("gpt-4o-mini");
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(false);
-        return request;
     }
 }

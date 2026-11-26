@@ -16,7 +16,8 @@ import com.nageoffer.shortlink.aigateway.persistence.repository.TenantModelAllow
 import com.nageoffer.shortlink.aigateway.persistence.repository.TenantModelMappingRepository;
 import com.nageoffer.shortlink.aigateway.persistence.repository.TenantModelPolicyRepository;
 import com.nageoffer.shortlink.aigateway.persistence.repository.TenantQuotaPolicyRepository;
-import jakarta.annotation.PostConstruct;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -142,7 +143,24 @@ public class TenantConfigQueryService {
         return new TenantConfigQueryService(properties);
     }
 
-    @PostConstruct
+    /**
+     * 启动时把数据库里的租户配置读进内存快照。
+     * <p>
+     * <b>为什么不用 {@code @PostConstruct}</b>：这里必须同步等结果，因为后续所有请求
+     * 都假设快照已经就绪。但 {@code @PostConstruct} 发生在容器刷新的
+     * {@code preInstantiateSingletons} 阶段，主线程此时<b>持有 Spring 的单例锁</b>。
+     * 而 R2DBC 的响应在 reactor-tcp 线程上回来，那条线程上报 Prometheus 指标时，
+     * exemplar 采样会去 {@code beanFactory.getBean} 查一个懒加载 Bean，
+     * 于是要拿同一把单例锁——主线程等查询结果，查询线程等主线程放锁，直接死锁。
+     * 场实测就是这么挂的：只有同时开启 DB 持久化与 Prometheus 指标时才复现。
+     * <p>
+     * 挂到 {@code ApplicationReadyEvent} 上可以彻底避开：那个事件在容器刷新<b>之后</b>发出，
+     * 单例锁早已释放，{@code block()} 等的是一个真能推进的响应式链。
+     * <p>
+     * 代价是"启动完成"与"配置就绪"之间有极短的一段：这期间到达的请求走 yml 兜底值，
+     * 而不是拿不到配置直接报错。对一个网关来说，宁可先按兜底配置服务，也不要拒绝启动。
+     */
+    @EventListener(ApplicationReadyEvent.class)
     public void refreshFromDatabase() {
         refreshFromDatabaseReactive().block();
     }

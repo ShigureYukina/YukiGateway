@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
 import com.nageoffer.shortlink.aigateway.observability.AiRequestTraceBus;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
@@ -78,23 +79,12 @@ class AiGatewayServiceTenantModelPolicyTest {
 
         AiGatewayClientException exception = Assertions.assertThrows(AiGatewayClientException.class,
                 () -> service.chatCompletion(
-                        request("claude-3-5-sonnet-latest"),
+                        ChatRequestFixtures.requestForModel("claude-3-5-sonnet-latest"),
                         MockServerHttpRequest.post("/v1/chat/completions").build(),
                         new TenantContext("tenant-a", "app-a", "key-a")
                 ).block());
 
         Assertions.assertEquals(AiGatewayErrorCode.FORBIDDEN, exception.getErrorCode());
         Mockito.verifyNoInteractions(providerRoutingService);
-    }
-
-    private AiChatCompletionReqDTO request(String model) {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel(model);
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(false);
-        return request;
     }
 }

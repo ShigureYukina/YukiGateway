@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
 import com.nageoffer.shortlink.aigateway.observability.AiRequestTraceBus;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
@@ -82,7 +83,7 @@ class MultiTenantGatewayFlowTest {
         client.post()
                 .uri("/v1/chat/completions")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(request("gpt-4o-mini"))
+                .bodyValue(ChatRequestFixtures.requestForModel("gpt-4o-mini"))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -120,7 +121,7 @@ class MultiTenantGatewayFlowTest {
                 .uri("/v1/chat/completions")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer demo-platform-key")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(request("default"))
+                .bodyValue(ChatRequestFixtures.requestForModel("default"))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -176,7 +177,7 @@ class MultiTenantGatewayFlowTest {
                 .uri("/v1/chat/completions")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer demo-platform-key")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(request("default"))
+                .bodyValue(ChatRequestFixtures.requestForModel("default"))
                 .exchange()
                 .expectStatus().isEqualTo(429)
                 .expectBody()
@@ -250,16 +251,5 @@ class MultiTenantGatewayFlowTest {
         policy.setDefaultModel("gpt-4o-mini-compatible");
         properties.getTenant().getModelPolicies().put("demo-tenant", policy);
         return properties;
-    }
-
-    private AiChatCompletionReqDTO request(String model) {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel(model);
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(false);
-        return request;
     }
 }

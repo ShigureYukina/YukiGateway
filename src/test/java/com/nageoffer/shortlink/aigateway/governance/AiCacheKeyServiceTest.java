@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.governance;
 
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
 import com.nageoffer.shortlink.aigateway.tenant.TenantContext;
 import org.junit.jupiter.api.Assertions;
@@ -48,8 +49,8 @@ class AiCacheKeyServiceTest {
         AiCacheKeyService keyService = new AiCacheKeyService();
         TenantContext tenantContext = new TenantContext("tenant-a", "app-a", "key-a");
 
-        AiChatCompletionReqDTO withoutTools = request("hello");
-        AiChatCompletionReqDTO withTools = request("hello");
+        AiChatCompletionReqDTO withoutTools = ChatRequestFixtures.requestWithContent("hello");
+        AiChatCompletionReqDTO withTools = ChatRequestFixtures.requestWithContent("hello");
         withTools.getUnmapped().put("tools", List.of(java.util.Map.of("type", "function")));
 
         // 工具不同意味着回答可能完全不同，命中同一缓存会直接产出错答
@@ -63,22 +64,12 @@ class AiCacheKeyServiceTest {
         AiCacheKeyService keyService = new AiCacheKeyService();
         TenantContext tenantContext = new TenantContext("tenant-a", "app-a", "key-a");
 
-        AiChatCompletionReqDTO plain = request("hello");
-        AiChatCompletionReqDTO withToolCall = request("hello");
+        AiChatCompletionReqDTO plain = ChatRequestFixtures.requestWithContent("hello");
+        AiChatCompletionReqDTO withToolCall = ChatRequestFixtures.requestWithContent("hello");
         withToolCall.getMessages().get(0).putUnmapped("tool_call_id", "call_1");
 
         Assertions.assertNotEquals(
                 keyService.build(tenantContext, "openai", "gpt-4o-mini", plain),
                 keyService.build(tenantContext, "openai", "gpt-4o-mini", withToolCall));
-    }
-
-    private AiChatCompletionReqDTO request(String content) {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent(content);
-        request.setModel("gpt-4o-mini");
-        request.setMessages(List.of(message));
-        return request;
     }
 }

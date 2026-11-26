@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.governance;
 
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
 import org.junit.jupiter.api.Assertions;
@@ -54,19 +55,19 @@ class RedisSemanticCacheServiceTest {
     @Test
     void shouldReturnEmptyWhenCacheDisabled() {
         properties.getCache().setSemanticCacheEnabled(false);
-        Optional<String> result = service.find("openai", "gpt-4o", request("hello"));
+        Optional<String> result = service.find("openai", "gpt-4o", ChatRequestFixtures.requestWithContent("hello"));
         Assertions.assertTrue(result.isEmpty());
     }
 
     @Test
     void shouldReturnEmptyWhenProviderBlank() {
-        Optional<String> result = service.find("", "gpt-4o", request("hello"));
+        Optional<String> result = service.find("", "gpt-4o", ChatRequestFixtures.requestWithContent("hello"));
         Assertions.assertTrue(result.isEmpty());
     }
 
     @Test
     void shouldReturnEmptyWhenModelBlank() {
-        Optional<String> result = service.find("openai", "", request("hello"));
+        Optional<String> result = service.find("openai", "", ChatRequestFixtures.requestWithContent("hello"));
         Assertions.assertTrue(result.isEmpty());
     }
 
@@ -86,7 +87,7 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldReturnExactMatchWhenCacheHit() {
-        AiChatCompletionReqDTO req = request("hello world");
+        AiChatCompletionReqDTO req = ChatRequestFixtures.requestWithContent("hello world");
         when(valueOps.get(anyString())).thenReturn("cached response");
 
         Optional<String> result = service.find("openai", "gpt-4o", req);
@@ -97,7 +98,7 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldReturnEmptyWhenNoExactMatchAndNoIndex() {
-        AiChatCompletionReqDTO req = request("hello world");
+        AiChatCompletionReqDTO req = ChatRequestFixtures.requestWithContent("hello world");
         when(valueOps.get(anyString())).thenReturn(null);
         when(zSetOps.reverseRange(anyString(), eq(0L), eq(-1L))).thenReturn(null);
 
@@ -108,7 +109,7 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldReturnEmptyWhenIndexEmpty() {
-        AiChatCompletionReqDTO req = request("hello world");
+        AiChatCompletionReqDTO req = ChatRequestFixtures.requestWithContent("hello world");
         when(valueOps.get(anyString())).thenReturn(null);
         when(zSetOps.reverseRange(anyString(), eq(0L), eq(-1L))).thenReturn(Set.of());
 
@@ -119,7 +120,7 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldPutWithCorrectKeyAndTtl() {
-        AiChatCompletionReqDTO req = request("test prompt");
+        AiChatCompletionReqDTO req = ChatRequestFixtures.requestWithContent("test prompt");
         when(valueOps.get(anyString())).thenReturn(null);
         when(zSetOps.reverseRange(anyString(), eq(0L), eq(-1L))).thenReturn(Set.of());
 
@@ -137,20 +138,20 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldNotPutWhenResponseBlank() {
-        service.put("openai", "gpt-4o", request("test"), "");
+        service.put("openai", "gpt-4o", ChatRequestFixtures.requestWithContent("test"), "");
         verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
     }
 
     @Test
     void shouldNotPutWhenCacheDisabled() {
         properties.getCache().setSemanticCacheEnabled(false);
-        service.put("openai", "gpt-4o", request("test"), "response");
+        service.put("openai", "gpt-4o", ChatRequestFixtures.requestWithContent("test"), "response");
         verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
     }
 
     @Test
     void shouldNotPutWhenProviderBlank() {
-        service.put("", "gpt-4o", request("test"), "response");
+        service.put("", "gpt-4o", ChatRequestFixtures.requestWithContent("test"), "response");
         verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
     }
 
@@ -193,7 +194,7 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldAddToIndexSortedSet() {
-        AiChatCompletionReqDTO req = request("test prompt");
+        AiChatCompletionReqDTO req = ChatRequestFixtures.requestWithContent("test prompt");
         when(valueOps.get(anyString())).thenReturn(null);
         when(zSetOps.reverseRange(anyString(), eq(0L), eq(-1L))).thenReturn(Set.of());
 
@@ -205,7 +206,7 @@ class RedisSemanticCacheServiceTest {
 
     @Test
     void shouldReturnEmptyWhenSimilarityBelowThreshold() {
-        AiChatCompletionReqDTO req = request("completely different text");
+        AiChatCompletionReqDTO req = ChatRequestFixtures.requestWithContent("completely different text");
         when(valueOps.get(anyString())).thenReturn(null);
 
         LinkedHashSet<String> indexEntries = new LinkedHashSet<>();
@@ -224,18 +225,9 @@ class RedisSemanticCacheServiceTest {
         when(zSetOps.reverseRange(anyString(), eq(0L), eq(-1L))).thenReturn(Set.of());
         when(zSetOps.zCard(anyString())).thenReturn(5L);
 
-        service.put("openai", "gpt-4o", request("test prompt"), "response");
+        service.put("openai", "gpt-4o", ChatRequestFixtures.requestWithContent("test prompt"), "response");
 
         // 索引按时间淘汰最旧条目，否则每个模型的索引会随请求量无界增长
         verify(zSetOps).removeRange(anyString(), eq(0L), eq(2L));
-    }
-
-    private AiChatCompletionReqDTO request(String content) {
-        AiChatCompletionReqDTO req = new AiChatCompletionReqDTO();
-        AiChatCompletionMessage msg = new AiChatCompletionMessage();
-        msg.setRole("user");
-        msg.setContent(content);
-        req.setMessages(List.of(msg));
-        return req;
     }
 }

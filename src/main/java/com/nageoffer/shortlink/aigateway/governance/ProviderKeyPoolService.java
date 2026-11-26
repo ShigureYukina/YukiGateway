@@ -57,12 +57,28 @@ public class ProviderKeyPoolService {
     /** 时钟：测试可替换，避免靠 sleep 等冷却到期。 */
     private final LongSupplier clock;
 
+    /**
+     * 跨实例状态同步。可为 null —— 单实例部署或测试里不需要它，
+     * 此时行为与引入同步之前完全一致。
+     */
+    private final KeyPoolStateSyncService stateSync;
+
     public ProviderKeyPoolService() {
-        this(System::currentTimeMillis);
+        this(System::currentTimeMillis, null);
     }
 
     ProviderKeyPoolService(LongSupplier clock) {
+        this(clock, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ProviderKeyPoolService(KeyPoolStateSyncService stateSync) {
+        this(System::currentTimeMillis, stateSync);
+    }
+
+    ProviderKeyPoolService(LongSupplier clock, KeyPoolStateSyncService stateSync) {
         this.clock = clock;
+        this.stateSync = stateSync;
     }
 
     /**
@@ -93,14 +109,18 @@ public class ProviderKeyPoolService {
         List<AiGatewayProperties.ProviderApiKey> healthy = new ArrayList<>();
         List<AiGatewayProperties.ProviderApiKey> probeable = new ArrayList<>();
         for (AiGatewayProperties.ProviderApiKey key : usable) {
-            KeyState state = keyStates.get(stateKey(tenantId, provider, keyIdOf(key)));
-            if (state == null || state.coolingUntil() == 0L) {
+            String stateKey = stateKey(tenantId, provider, keyIdOf(key));
+            KeyState state = localState(stateKey);
+            if (state == null) {
+                // 本地与远端都没有这把 Key 的失败记录：健康
+                healthy.add(key);
+            } else if (state.coolingUntil() == 0L) {
                 // 从未失败过，或失败后已被成功重置：真正的健康 Key
                 healthy.add(key);
             } else if (state.isCooling(now)) {
                 // 仍在冷却期，本轮不放行
                 continue;
-            } else if (state.tryAcquireProbe(now)) {
+            } else if (tryAcquireProbe(stateKey, state, now)) {
                 // 冷却已到期且抢到试探闸门
                 probeable.add(key);
             }
@@ -138,9 +158,19 @@ public class ProviderKeyPoolService {
     }
 
     public void reportSuccess(String tenantId, String provider, String keyId) {
-        KeyState state = keyStates.get(stateKey(tenantId, provider, keyId));
-        if (state != null) {
-            state.reset();
+        String stateKey = stateKey(tenantId, provider, keyId);
+        KeyState state = keyStates.get(stateKey);
+        if (state == null) {
+            return;
+        }
+        // 只有真的清掉了一份坏记录才需要通知别人。
+        // 否则每个成功请求都会往 Redis 写一次全零状态——健康路径上白白多一次往返。
+        // 远端有记录也要推：本实例可能只拉到过别人的冷却、自己从未计过失败，
+        // 不推的话远端那条旧记录会一直留着，这把 Key 就被永久压在每秒一个试探的闸门后面。
+        boolean hadRecord = state.failureCount() > 0 || state.coolingUntil() != 0L || remoteOf(stateKey) != null;
+        state.reset();
+        if (hadRecord) {
+            publishState(stateKey, state);
         }
     }
 
@@ -152,12 +182,27 @@ public class ProviderKeyPoolService {
         if (!StringUtils.hasText(keyId) || !isKeyRelated(error)) {
             return;
         }
-        KeyState state = keyStates.computeIfAbsent(stateKey(tenantId, provider, keyId), key -> new KeyState());
+        String stateKey = stateKey(tenantId, provider, keyId);
+        KeyState state = keyStates.computeIfAbsent(stateKey, key -> new KeyState());
         int failures = state.recordFailure(clock.getAsLong());
         if (failures >= FAILURE_THRESHOLD) {
             log.warn("provider key cooling down: provider={}, keyId={}, failures={}, reason={}",
                     provider, keyId, failures, error == null ? null : error.getMessage());
         }
+        publishState(stateKey, state);
+    }
+
+    /**
+     * 把本地状态推给其他实例。同步未启用时是空操作。
+     * <p>
+     * 失败计数也要推：光推冷却截止时间，其他实例在本地无记录时只能判断"健不健康"，
+     * 判断不了"这把 Key 已经在失败路上了"。
+     */
+    private void publishState(String stateKey, KeyState state) {
+        if (stateSync == null) {
+            return;
+        }
+        stateSync.publish(stateKey, state.failureCount(), state.coolingUntil(), state.lastProbeMillis());
     }
 
     /**
@@ -193,6 +238,54 @@ public class ProviderKeyPoolService {
 
     private String stateKey(String tenantId, String provider, String keyId) {
         return (StringUtils.hasText(tenantId) ? tenantId : "*") + "|" + provider + "|" + keyId;
+    }
+
+    private KeyPoolStateSyncService.RemoteKeyState remoteOf(String stateKey) {
+        return stateSync == null ? null : stateSync.remoteState(stateKey);
+    }
+
+    /**
+     * 取一把 Key 的本地状态；沿途把远端记录并进来。
+     * <p>
+     * 合并只做「冷却结论」这一层，不合并失败次数——原因见 {@link KeyState#escalateFrom}。
+     * 合并后所有判断只读本地这一份，{@link KeyState} 的 {@code synchronized}
+     * 才能保证「判断冷却 + 扣试探名额」是一个原子动作。
+     */
+    private KeyState localState(String stateKey) {
+        KeyState local = keyStates.get(stateKey);
+        KeyPoolStateSyncService.RemoteKeyState remote = remoteOf(stateKey);
+        if (remote == null) {
+            return local;
+        }
+        if (local == null) {
+            if (remote.failures() == 0 && remote.coolingUntilMillis() == 0L) {
+                return null;
+            }
+            return keyStates.computeIfAbsent(stateKey, key -> KeyState.from(remote));
+        }
+        local.escalateFrom(remote);
+        return local;
+    }
+
+    /**
+     * 抢一个试探名额。
+     * <p>
+     * 本地时间闸门只能挡住本实例自己：两台机器各自持有同一把冷却到期的 Key 时，
+     * 会各自放一个试探，上游看到的坏请求数量就翻倍。因此真正的闸门放在 Redis 上，
+     * 用 SET NX 争一个令牌，谁抢到谁探。
+     * <p>
+     * 只有冷却到期的 Key 才会走到这里，量极小（每把 Key 每秒至多一次），
+     * 一次 Redis 往返是值得的——热路径上的健康 Key 完全不碰 Redis。
+     * Redis 不可用时失败放行（{@code tryAcquireProbeToken} 返回 true），
+     * 否则一次 Redis 抖动会让所有冷却中的 Key 永远无法复活。
+     */
+    private boolean tryAcquireProbe(String stateKey, KeyState state, long now) {
+        // 先问 Redis 再动本地：本地一旦记下试探时刻就改了状态，
+        // 若 Redis 那边令牌没抢到，本地这份"已探过"就成了错的
+        if (stateSync != null && !stateSync.tryAcquireProbeToken(stateKey)) {
+            return false;
+        }
+        return state.tryAcquireProbe(now);
     }
 
     /**
@@ -249,6 +342,41 @@ public class ProviderKeyPoolService {
             lastProbeMillis = 0L;
         }
 
+        /**
+         * 从远端记录恢复一份本地状态。
+         * <p>
+         * 远端记的是<b>别处</b>看到的失败次数，不是本地看到的。因此这里不搬次数，只搬结论：
+         * 远端已经判了冷却，本地就直接从"已到阈值"起步。照搬次数会有两个问题：
+         * 一是两个实例各自只失败一次、合起来看起来像失败了很多次；
+         * 二是本地在搬来的次数上继续 ++ 再推回去，远端又照着搬，形成无界膨胀。
+         */
+        private static KeyState from(KeyPoolStateSyncService.RemoteKeyState remote) {
+            KeyState state = new KeyState();
+            state.failureCount = remote.coolingUntilMillis() == 0L ? 0 : FAILURE_THRESHOLD;
+            state.coolingUntilMillis = remote.coolingUntilMillis();
+            state.lastProbeMillis = remote.lastProbeMillis();
+            return state;
+        }
+
+        /**
+         * 只向上合并远端状态：更坏就采纳，更松就无视。
+         * <p>
+         * <b>失败次数不在这里合并。</b>远端记的是别处看到的次数，搬进本地再 ++ 推回去，
+         * 两个实例会互相把对方的计数当作自己的证据，几轮就地涨到很大（实测出现过阈值 2 而
+         * Redis 上记着 4）。这里只合并"结论"：远端已判冷却就跟着冷却，远端更晚到期就延到更晚。
+         * <p>
+         * 代价是两台机器各失败一次、合起来本该触发的冷却不会发生，各自再多失败一次才会。
+         * 这个偏差方向是「多打一次坏 Key」，比计数无界膨胀、误伤好 Key 要轻。
+         */
+        private synchronized void escalateFrom(KeyPoolStateSyncService.RemoteKeyState remote) {
+            if (remote.coolingUntilMillis() > coolingUntilMillis) {
+                coolingUntilMillis = remote.coolingUntilMillis();
+            }
+            if (remote.lastProbeMillis() > lastProbeMillis) {
+                lastProbeMillis = remote.lastProbeMillis();
+            }
+        }
+
         private synchronized boolean isCooling(long now) {
             return coolingUntilMillis > now;
         }
@@ -274,6 +402,10 @@ public class ProviderKeyPoolService {
 
         private synchronized long coolingUntil() {
             return coolingUntilMillis;
+        }
+
+        private synchronized long lastProbeMillis() {
+            return lastProbeMillis;
         }
     }
 }

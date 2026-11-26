@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
 import com.nageoffer.shortlink.aigateway.governance.ProviderKeyPoolService;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
@@ -195,7 +196,7 @@ class AiGatewayServiceStreamSettlementTest {
                         "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}",
                         "[DONE]"));
 
-        List<String> chunks = service.streamChatCompletion(request(), httpRequest(), tenantContext()).collectList().block();
+        List<String> chunks = service.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext()).collectList().block();
 
         Assertions.assertNotNull(chunks);
         Assertions.assertEquals(3, chunks.size());
@@ -225,7 +226,7 @@ class AiGatewayServiceStreamSettlementTest {
         Mockito.when(providerAdapter.fromUpstreamSse(Mockito.any(), Mockito.any()))
                 .thenReturn(Flux.just("{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}"));
 
-        List<String> chunks = service.streamChatCompletion(request(), httpRequest(), tenantContext()).collectList().block();
+        List<String> chunks = service.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext()).collectList().block();
 
         Assertions.assertNotNull(chunks);
         Assertions.assertEquals(2, chunks.size());
@@ -239,7 +240,7 @@ class AiGatewayServiceStreamSettlementTest {
         Mockito.when(providerAdapter.fromUpstreamSse(Mockito.any(), Mockito.any()))
                 .thenReturn(Flux.error(new IllegalStateException("upstream broken")));
 
-        List<String> chunks = service.streamChatCompletion(request(), httpRequest(), tenantContext()).collectList().block();
+        List<String> chunks = service.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext()).collectList().block();
 
         // 失败不再硬断流，而是下发错误帧 + [DONE]
         Assertions.assertNotNull(chunks);
@@ -261,7 +262,7 @@ class AiGatewayServiceStreamSettlementTest {
                 .thenReturn(Flux.just("{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}")
                         .concatWith(Flux.never()));
 
-        StepVerifier.create(service.streamChatCompletion(request(), httpRequest(), tenantContext()))
+        StepVerifier.create(service.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext()))
                 .expectNextMatches(chunk -> chunk.contains("hi"))
                 .thenCancel()
                 .verify();
@@ -307,7 +308,7 @@ class AiGatewayServiceStreamSettlementTest {
 
         AiGatewayService fallbackService = buildService(routeAwareWebClient(), List.of(providerAdapter, claudeAdapter));
 
-        List<String> chunks = fallbackService.streamChatCompletion(request(), httpRequest(), tenantContext()).collectList().block();
+        List<String> chunks = fallbackService.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext()).collectList().block();
 
         Assertions.assertNotNull(chunks);
         Assertions.assertEquals(3, chunks.size());
@@ -351,16 +352,5 @@ class AiGatewayServiceStreamSettlementTest {
 
     private TenantContext tenantContext() {
         return new TenantContext("tenant-a", "app-a", "key-a");
-    }
-
-    private AiChatCompletionReqDTO request() {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel("gpt-4o-mini");
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(true);
-        return request;
     }
 }

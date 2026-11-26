@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer;
@@ -132,7 +133,7 @@ class AiGatewayServiceUsageRecordTest {
                 upstreamCallExecutor
         );
 
-        String body = service.chatCompletion(request(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
+        String body = service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
 
         Assertions.assertEquals("normalized-body", body);
         Mockito.verify(aiCacheStatsService).recordMiss();
@@ -233,7 +234,7 @@ class AiGatewayServiceUsageRecordTest {
                 upstreamCallExecutor
         );
 
-        String body = service.chatCompletion(request(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
+        String body = service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
 
         Assertions.assertEquals("claude-normalized", body);
         ArgumentCaptor<AiCallRecord> captor = ArgumentCaptor.forClass(AiCallRecord.class);
@@ -294,7 +295,7 @@ class AiGatewayServiceUsageRecordTest {
                 upstreamCallExecutor
         );
 
-        String body = service.chatCompletion(request(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
+        String body = service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
 
         Assertions.assertEquals("cached-body", body);
         ArgumentCaptor<AiCallRecord> captor = ArgumentCaptor.forClass(AiCallRecord.class);
@@ -362,7 +363,7 @@ class AiGatewayServiceUsageRecordTest {
                 upstreamCallExecutor
         );
 
-        String body = service.chatCompletion(request(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
+        String body = service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block();
 
         Assertions.assertEquals("semantic-body", body);
         Mockito.verify(aiCacheStatsService).recordSemanticHit();
@@ -502,7 +503,7 @@ class AiGatewayServiceUsageRecordTest {
                 upstreamCallExecutor
         );
 
-        StepVerifier.create(service.chatCompletion(request(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")))
+        StepVerifier.create(service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")))
                 .expectErrorSatisfies(ex -> {
                     AiGatewayClientException apiException = (AiGatewayClientException) ex;
                     Assertions.assertEquals(AiGatewayErrorCode.QUOTA_EXCEEDED, apiException.getErrorCode());
@@ -585,7 +586,7 @@ class AiGatewayServiceUsageRecordTest {
         );
 
         RuntimeException exception = Assertions.assertThrows(RuntimeException.class,
-                () -> service.chatCompletion(request(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block());
+                () -> service.chatCompletion(ChatRequestFixtures.simpleRequest(), httpRequest(), new TenantContext("tenant-a", "app-a", "key-a")).block());
 
         Assertions.assertEquals("unsafe-response", exception.getCause() == null ? exception.getMessage() : exception.getCause().getMessage());
         Mockito.verify(aiCacheStatsService).recordMiss();
@@ -611,19 +612,8 @@ class AiGatewayServiceUsageRecordTest {
         return mock;
     }
 
-    private AiChatCompletionReqDTO request() {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel("gpt-4o-mini");
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(false);
-        return request;
-    }
-
     private AiChatCompletionReqDTO streamRequest() {
-        AiChatCompletionReqDTO request = request();
+        AiChatCompletionReqDTO request = ChatRequestFixtures.simpleRequest();
         request.setStream(true);
         return request;
     }

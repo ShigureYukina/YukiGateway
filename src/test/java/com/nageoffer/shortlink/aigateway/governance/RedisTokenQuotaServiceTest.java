@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.governance;
 
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTenantProperties;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
@@ -182,7 +183,7 @@ class RedisTokenQuotaServiceTest {
 
         RedisTokenQuotaService service = buildService(redisTemplate, properties);
 
-        QuotaPreCheckContext context = service.preCheck(new TenantContext("tenant-a", "app-a", "key-a"), usageRequest(), "openai", "gpt-4o-mini", request()).block();
+        QuotaPreCheckContext context = service.preCheck(new TenantContext("tenant-a", "app-a", "key-a"), usageRequest(), "openai", "gpt-4o-mini", ChatRequestFixtures.simpleRequest()).block();
 
         Assertions.assertNotNull(context);
         Assertions.assertEquals(200L, context.getMinuteQuota());
@@ -218,21 +219,11 @@ class RedisTokenQuotaServiceTest {
 
         RedisTokenQuotaService service = buildService(redisTemplate, properties);
 
-        StepVerifier.create(service.preCheck(new TenantContext("tenant-a", "app-a", "key-a"), usageRequest(), "openai", "gpt-4o-mini", request()))
+        StepVerifier.create(service.preCheck(new TenantContext("tenant-a", "app-a", "key-a"), usageRequest(), "openai", "gpt-4o-mini", ChatRequestFixtures.simpleRequest()))
                 .expectError(com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException.class)
                 .verify();
 
         Mockito.verify(serviceMetricsRecorder(service)).recordTenantQuotaEvent("tenant-a", "app-a", "openai", "gpt-4o-mini", "reject", 65L);
-    }
-
-    private AiChatCompletionReqDTO request() {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel("gpt-4o-mini");
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        return request;
     }
 
     private RedisTokenQuotaService buildService(ReactiveStringRedisTemplate redisTemplate, AiGatewayProperties properties) {

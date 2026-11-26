@@ -97,6 +97,41 @@ public class AiGatewayProperties {
         private Map<String, ProviderCredential> providerCredentials = new HashMap<>();
 
         private Map<String, String> modelAlias = new HashMap<>();
+
+        /**
+         * Key 池运行状态的跨实例同步。
+         * <p>
+         * 默认关闭：单实例部署不需要它，开着只会白多一次 Redis 往返。
+         * 多实例部署时打开，各实例才能知道"别的实例已经把这把 Key 关进冷却了"，
+         * 否则 N 个实例会各自撞一遍同一把坏 Key，代价是 N 倍的失败请求。
+         */
+        @Valid
+        private KeyPoolSync keyPoolSync = new KeyPoolSync();
+    }
+
+    /**
+     * Key 池状态的跨实例同步配置。
+     */
+    @Data
+    public static class KeyPoolSync {
+
+        private boolean enabled = false;
+
+        /**
+         * 从 Redis 拉取远端状态的间隔。
+         * <p>
+         * 这个值直接决定"别的实例刚冷却了这把 Key，本实例多久之后才知道"。
+         * 取 2 秒是折中：再短就变成给 Redis 打心跳，再长则一致窗口太宽，
+         * 期间本实例仍可能选中那把坏 Key。窗口内多撞一次是可以接受的——
+         * 真正要避免的是"永远不知道"。
+         */
+        private Duration pullInterval = Duration.ofSeconds(2);
+
+        /**
+         * 本地状态写入 Redis 的保留时长，需明显大于冷却时长（60s），
+         * 否则键先过期、远端仍以为没事。
+         */
+        private Duration stateTtl = Duration.ofMinutes(10);
     }
 
     /**

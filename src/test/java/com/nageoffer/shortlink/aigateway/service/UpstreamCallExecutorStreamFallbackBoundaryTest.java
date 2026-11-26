@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
@@ -156,7 +157,7 @@ class UpstreamCallExecutorStreamFallbackBoundaryTest {
                         "{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}",
                         "[DONE]"));
 
-        List<String> chunks = service.streamChatCompletion(request(), httpRequest(), tenantContext())
+        List<String> chunks = service.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext())
                 .collectList().block();
 
         Assertions.assertNotNull(chunks);
@@ -185,7 +186,7 @@ class UpstreamCallExecutorStreamFallbackBoundaryTest {
                         "{\"choices\":[{\"delta\":{\"content\":\"SHOULD-NOT-APPEAR\"}}]}",
                         "[DONE]"));
 
-        List<String> chunks = service.streamChatCompletion(request(), httpRequest(), tenantContext())
+        List<String> chunks = service.streamChatCompletion(ChatRequestFixtures.streamingRequest(), httpRequest(), tenantContext())
                 .collectList().block();
 
         Assertions.assertNotNull(chunks);
@@ -285,16 +286,5 @@ class UpstreamCallExecutorStreamFallbackBoundaryTest {
 
     private TenantContext tenantContext() {
         return new TenantContext("tenant-a", "app-a", "key-a");
-    }
-
-    private AiChatCompletionReqDTO request() {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel("gpt-4o-mini");
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(true);
-        return request;
     }
 }

@@ -148,26 +148,39 @@ docker run --rm -p 8010:8010 \
 
 ### 4) （可选）启用 MySQL / R2DBC 租户配置
 
-**新装环境只执行一个脚本**：
+**表结构由 Flyway 自动维护，不需要手工执行任何 SQL。**
 
-```bash
-mysql -h 127.0.0.1 -u root -p ai_gateway < src/main/resources/sql/init_multi_tenant_platform_mysql.sql
-```
+开启 `short-link.ai-gateway.tenant.persistence.enabled=true` 后，应用启动时先把
+`src/main/resources/db/migration/` 下的脚本跑到最新，然后才创建业务 Bean。
 
-`init_multi_tenant_platform_mysql.sql` 是**基线脚本，已包含后续所有迁移的最终形态**
-（v2 的凭证列扩容与平台 Key 索引、v3 的 `provider_health` 表都在里面），
-新环境跑完它即可，不需要再跑 `migration_v*.sql`。
-
-仓库未接入 Flyway/Liquibase，迁移靠手工执行，因此：
-
-| 你的情况 | 要执行什么 |
+| 脚本 | 内容 |
 |---|---|
-| 新装（库是空的） | 只跑 `init_multi_tenant_platform_mysql.sql` |
-| 已有旧版库，在 v2 之前建的 | 先跑 `init`（`CREATE TABLE IF NOT EXISTS` 不会破坏已有表），再按需跑 `migration_v2_security_hardening.sql` |
-| 已有库但缺 `provider_health` | 跑 `migration_v3_provider_health.sql`（只有一条 `CREATE TABLE IF NOT EXISTS`，不动既有列） |
+| `V1__baseline_schema.sql` | 基线建表 + 演示数据（原 `sql/init_multi_tenant_platform_mysql.sql`） |
+| `V2__security_hardening.sql` | 密钥列扩容、`tenant_api_key.api_key_hash` 与唯一索引（原 `migration_v2`） |
+| `V3__provider_health.sql` | `provider_health` 表（原 `migration_v3`） |
 
-> `migration_v2` 的注释写明要**逐条执行、不要整体粘贴**，第 3 步的体检必须先跑完再决定是否继续。
-> 不确定现有库的版本时，先执行 `init`（幂等）再对照 `migration_v*.sql` 的头部说明核对。
+迁移挂在 `ApplicationEnvironmentPreparedEvent` 上，时机早于任何模型创建。
+这一点是必要的：项目里有组件在 `@PostConstruct` 里同步查库，
+迁移若排在它后面，空库上会直接永久等待——实测就是这个现象。
+
+**两种情况都自动处理**：
+
+- **空库**：从 V1 建起，19 张表全部创建。
+- **已有旧库**（手工跑过 `sql/` 下脚本，没有 `flyway_schema_history`）：
+  自动标记为「V1 已完成」（`baselineVersion=1`），只补跑 V2 / V3。
+  这是刻意开的 `baselineOnMigrate`——否则 V1 里那一堆 `CREATE TABLE IF NOT EXISTS`
+  会对已有表静默跳过，迁移显示「成功」、schema 却停在旧版本。
+
+> 有一件事 Flyway 替不了：`migration_v2` 的最后一步 `DROP INDEX uk_tenant_api_key_value`
+> 必须等 `SecretMigrationRunner` 把 `api_key_hash` 全部回填之后才能执行。
+> 回填发生在应用启动之后，Flyway 跑在启动之前，顺序天然对不上，所以这一步留作手工操作：
+>
+> ```sql
+> SELECT COUNT(*) FROM tenant_api_key WHERE api_key_hash IS NULL;  -- 必须为 0
+> ALTER TABLE tenant_api_key DROP INDEX uk_tenant_api_key_value;
+> ```
+>
+> 不执行也不会出错，只是旧索引多占一份空间。
 
 再配置环境变量：
 
@@ -414,6 +427,12 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -w /app <maven-ima
   `POST /v1/messages/count_tokens`、`POST /v1/responses`（stream=true 返回 `response.output_text.delta` 等事件）
 - **Key 池与渠道限速**：`provider-credentials.<provider>.api-keys`（或 `provider_credential_key` 表）配多 Key，
   `rpm-limit` 配渠道 RPM；两者都在未配置时保持原行为
+- **Key 池冷却状态跨实例同步**：`upstream.key-pool-sync.enabled=true` 打开。
+  单实例部署保持关闭（开着只多一次 Redis 往返）；多实例部署打开后，
+  某实例把一把 Key 关进冷却，其他实例最迟一个 `pull-interval`（默认 2s）就能知道。
+  试探名额用 Redis `SET NX` 争抢，N 个实例在冷却到期时合起来也只放一个试探请求，
+  不会各自撞一遍。Redis 不可用时降级为各实例独立判断——这个方向刻意选「失败放行」，
+  否则一次抖动会让所有冷却中的 Key 永远等不到复活
 - **元数据同步状态**：`GET /v1/sync/status` 暴露开关、上次成功时间与失败原因；
   `POST /v1/sync/prices` / `/v1/sync/models` / `/v1/sync/all` 可手动触发
 

@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.adapter.OpenAiCompatibleProviderAdapter;
+import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
 import com.nageoffer.shortlink.aigateway.governance.ProviderKeyPoolService;
 import com.nageoffer.shortlink.aigateway.observability.AiRequestTraceBus;
@@ -138,7 +139,7 @@ class AiGatewayServiceUpstreamHeaderTest {
     void shouldReplaceClientAuthorizationWithConfiguredUpstreamCredential() {
         platformCredential("openai", "sk-upstream-secret");
 
-        String body = service.chatCompletion(request(), clientRequest(), tenantContext()).block();
+        String body = service.chatCompletion(ChatRequestFixtures.simpleRequest(), clientRequest(), tenantContext()).block();
 
         Assertions.assertNotNull(body);
         Assertions.assertEquals("Bearer sk-upstream-secret", capturedUpstreamHeaders.get().getFirst(HttpHeaders.AUTHORIZATION));
@@ -154,7 +155,7 @@ class AiGatewayServiceUpstreamHeaderTest {
                 .computeIfAbsent("tenant-a", key -> new java.util.HashMap<>())
                 .put("openai", byok);
 
-        service.chatCompletion(request(), clientRequest(), tenantContext()).block();
+        service.chatCompletion(ChatRequestFixtures.simpleRequest(), clientRequest(), tenantContext()).block();
 
         Assertions.assertEquals("Bearer sk-tenant-byok", capturedUpstreamHeaders.get().getFirst(HttpHeaders.AUTHORIZATION));
     }
@@ -163,7 +164,7 @@ class AiGatewayServiceUpstreamHeaderTest {
     void shouldForwardWhitelistedClientHeadersAndRequestId() {
         platformCredential("openai", "sk-platform");
 
-        service.chatCompletion(request(), clientRequest(), tenantContext()).block();
+        service.chatCompletion(ChatRequestFixtures.simpleRequest(), clientRequest(), tenantContext()).block();
 
         Assertions.assertEquals("req-fixed-1", capturedUpstreamHeaders.get().getFirst("X-Request-Id"));
         Assertions.assertEquals("assistants=v2", capturedUpstreamHeaders.get().getFirst("OpenAI-Beta"));
@@ -174,7 +175,7 @@ class AiGatewayServiceUpstreamHeaderTest {
     @Test
     void shouldFailFastWhenNoUpstreamCredentialConfigured() {
         RuntimeException exception = Assertions.assertThrows(RuntimeException.class,
-                () -> service.chatCompletion(request(), clientRequest(), tenantContext()).block());
+                () -> service.chatCompletion(ChatRequestFixtures.simpleRequest(), clientRequest(), tenantContext()).block());
 
         Assertions.assertNotNull(exception);
         Assertions.assertTrue(String.valueOf(exception.getMessage()).contains("未配置上游凭证"),
@@ -186,7 +187,7 @@ class AiGatewayServiceUpstreamHeaderTest {
         AiGatewayProperties.ProviderCredential credential = platformCredential("openai", "sk-platform");
         credential.setExtraHeaders(java.util.Map.of("anthropic-version", "2023-06-01"));
 
-        service.chatCompletion(request(), clientRequest(), tenantContext()).block();
+        service.chatCompletion(ChatRequestFixtures.simpleRequest(), clientRequest(), tenantContext()).block();
 
         Assertions.assertEquals("2023-06-01", capturedUpstreamHeaders.get().getFirst("anthropic-version"));
     }
@@ -217,16 +218,5 @@ class AiGatewayServiceUpstreamHeaderTest {
         credential.setApiKey(apiKey);
         properties.getUpstream().getProviderCredentials().put(provider, credential);
         return credential;
-    }
-
-    private AiChatCompletionReqDTO request() {
-        AiChatCompletionReqDTO request = new AiChatCompletionReqDTO();
-        request.setModel("gpt-4o-mini");
-        AiChatCompletionMessage message = new AiChatCompletionMessage();
-        message.setRole("user");
-        message.setContent("hello");
-        request.setMessages(List.of(message));
-        request.setStream(false);
-        return request;
     }
 }

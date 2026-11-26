@@ -1,0 +1,4 @@
+# 数据库迁移必须跑在容器刷新之前：本项目有组件在 @PostConstruct 里同步查库，
+# 排在迁移前面就会在空库上永久等待（实测过），所以只能挂这个最早的事件。
+org.springframework.context.ApplicationListener=\
+com.nageoffer.shortlink.aigateway.config.FlywayMigrationRunner

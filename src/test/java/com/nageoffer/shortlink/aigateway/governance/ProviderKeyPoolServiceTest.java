@@ -7,6 +7,7 @@ import com.nageoffer.shortlink.aigateway.exception.AiGatewayUpstreamException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.Assertions;
+import org.mockito.Mockito;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -281,5 +282,153 @@ class ProviderKeyPoolServiceTest {
         // 全部冷却且都已到期：仍是"至少给一个"，不能返回 null
         clock.advance(60_001L);
         Assertions.assertNotNull(service.select("t1", "openai", pool));
+    }
+
+    // ---- 跨实例同步：本实例没见过的失败，不能视而不见 ----
+
+    private static KeyPoolStateSyncService syncWith(AiGatewayProperties properties) {
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<org.springframework.data.redis.core.StringRedisTemplate> provider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        Mockito.when(provider.getIfAvailable()).thenReturn(null);
+        return new KeyPoolStateSyncService(provider, properties);
+    }
+
+    @Test
+    void shouldSkipKeyCooledByAnotherInstance() {
+        ManualClock clock = new ManualClock();
+        AiGatewayProperties properties = new AiGatewayProperties();
+        properties.getUpstream().getKeyPoolSync().setEnabled(true);
+        KeyPoolStateSyncService sync = syncWith(properties);
+        // 别的实例把 k1 判坏了：本实例从没失败过，但必须跟着跳过
+        sync.putRemoteState("t1|openai|k1", 2, clock.value() + 30_000L, 0L);
+
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value, sync);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+
+        for (int i = 0; i < 50; i++) {
+            Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)),
+                    "远端已冷却的 Key，本实例也不该再选它");
+        }
+    }
+
+    @Test
+    void shouldTreatKeyAsHealthyWhenRemoteHasNoRecord() {
+        ManualClock clock = new ManualClock();
+        AiGatewayProperties properties = new AiGatewayProperties();
+        properties.getUpstream().getKeyPoolSync().setEnabled(true);
+        KeyPoolStateSyncService sync = syncWith(properties);
+
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value, sync);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1));
+
+        // 远端什么都没说：不能因为"同步已启用"就把 Key 当坏的，那会让池子凭空变小
+        for (int i = 0; i < 20; i++) {
+            Assertions.assertEquals("k1", service.keyIdOf(service.select("t1", "openai", pool)));
+        }
+    }
+
+    @Test
+    void shouldProbeKeyWhoseRemoteCooldownHasExpired() {
+        ManualClock clock = new ManualClock();
+        AiGatewayProperties properties = new AiGatewayProperties();
+        properties.getUpstream().getKeyPoolSync().setEnabled(true);
+        KeyPoolStateSyncService sync = syncWith(properties);
+        // 远端冷却已到期、且从未试探过
+        sync.putRemoteState("t1|openai|k1", 2, clock.value() - 1_000L, 0L);
+
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value, sync);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+
+        // 远端到期也该给一个试探机会，否则这把 Key 在别的实例上永远复活不了
+        int probeHits = 0;
+        for (int i = 0; i < 30; i++) {
+            if ("k1".equals(service.keyIdOf(service.select("t1", "openai", pool)))) {
+                probeHits++;
+            }
+        }
+        Assertions.assertTrue(probeHits >= 1, "远端冷却到期后应至少放一个试探");
+        Assertions.assertTrue(probeHits <= 1, "试探只该放一次，实际 " + probeHits);
+    }
+
+    @Test
+    void shouldTakeRemoteCooldownEvenWhenLocalHasOwnRecord() {
+        ManualClock clock = new ManualClock();
+        AiGatewayProperties properties = new AiGatewayProperties();
+        properties.getUpstream().getKeyPoolSync().setEnabled(true);
+        KeyPoolStateSyncService sync = syncWith(properties);
+
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value, sync);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+        AiGatewayUpstreamException unauthorized = new AiGatewayUpstreamException(401, "invalid api key", false);
+
+        // 本实例自己只撞过一次（未到阈值），远端已经把同一把 Key 冷却了
+        service.reportFailure("t1", "openai", "k1", unauthorized);
+        sync.putRemoteState("t1|openai|k1", 2, clock.value() + 30_000L, 0L);
+
+        // 本地记录比阈值轻，但远端更严格：不该因为"本地见过"就无视远端
+        for (int i = 0; i < 50; i++) {
+            Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)),
+                    "远端已冷却的 Key，本实例有轻量本地记录时也该跳过");
+        }
+    }
+
+    @Test
+    void shouldForgetRemoteRecordAfterLocalSuccess() {
+        ManualClock clock = new ManualClock();
+        AiGatewayProperties properties = new AiGatewayProperties();
+        properties.getUpstream().getKeyPoolSync().setEnabled(true);
+        KeyPoolStateSyncService sync = syncWith(properties);
+        sync.putRemoteState("t1|openai|k1", 2, clock.value() + 30_000L, 0L);
+
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value, sync);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+
+        // 先建立本地状态（从远端并进来），再确认它真的被当成冷却中
+        Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)));
+
+        service.reportSuccess("t1", "openai", "k1");
+
+        // 成功后必须连远端记录一起作废，否则这把 Key 会一直卡在每秒一个试探的闸门后面
+        Assertions.assertNull(sync.remoteState("t1|openai|k1"), "成功后应清掉远端记录");
+        List<String> selected = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            selected.add(service.keyIdOf(service.select("t1", "openai", pool)));
+        }
+        Assertions.assertTrue(selected.contains("k1"), "成功后 Key 应恢复正常，不再受冷却限制");
+    }
+
+    @Test
+    void shouldNotTouchRemoteStateOnHealthyPath() {
+        ManualClock clock = new ManualClock();
+        AiGatewayProperties properties = new AiGatewayProperties();
+        properties.getUpstream().getKeyPoolSync().setEnabled(true);
+        KeyPoolStateSyncService sync = Mockito.spy(syncWith(properties));
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value, sync);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1));
+
+        for (int i = 0; i < 100; i++) {
+            Assertions.assertEquals("k1", service.keyIdOf(service.select("t1", "openai", pool)));
+            service.reportSuccess("t1", "openai", "k1");
+        }
+
+        // 健康路径上不写 Redis：一次成功的请求不值得一次跨网络往返
+        Mockito.verify(sync, Mockito.never()).publish(Mockito.anyString(), Mockito.anyInt(),
+                Mockito.anyLong(), Mockito.anyLong());
+    }
+
+    @Test
+    void shouldKeepSingleInstanceBehaviourWhenSyncIsAbsent() {
+        ManualClock clock = new ManualClock();
+        ProviderKeyPoolService service = new ProviderKeyPoolService(clock::value);
+        List<AiGatewayProperties.ProviderApiKey> pool = List.of(key("k1", "sk-1", 1), key("k2", "sk-2", 1));
+
+        // 没接同步服务时行为必须与引入同步之前完全一致
+        Assertions.assertNotNull(service.select("t1", "openai", pool));
+        service.reportFailure("t1", "openai", "k1", new AiGatewayUpstreamException(401, "bad", false));
+        service.reportFailure("t1", "openai", "k1", new AiGatewayUpstreamException(401, "bad", false));
+        for (int i = 0; i < 20; i++) {
+            Assertions.assertEquals("k2", service.keyIdOf(service.select("t1", "openai", pool)));
+        }
     }
 }
