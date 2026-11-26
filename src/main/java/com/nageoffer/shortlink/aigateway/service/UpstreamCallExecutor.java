@@ -30,6 +30,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
@@ -121,6 +122,12 @@ public class UpstreamCallExecutor {
                                 context.requestId(), routeTarget.provider(), ex.getMessage());
                         return callWithFallback(context, index + 1);
                     }
+                    if (!context.hasNext(index)) {
+                        // 没有下一跳可退：完整上游错误体（含 Key 掩码、上游文档线索）只在日志里留档，
+                        // 对外只给 status，否则等于把上游运维细节回传给任意客户端
+                        log.warn("upstream call failed with no fallback left: requestId={}, provider={}, reason={}",
+                                context.requestId(), routeTarget.provider(), ex.getMessage());
+                    }
                     return Mono.error(ex);
                 });
     }
@@ -203,7 +210,10 @@ public class UpstreamCallExecutor {
                 .exchangeToMono(response -> handleUpstreamMonoResponse(response.statusCode(),
                         response.bodyToMono(String.class).defaultIfEmpty(""), routeTarget.routePolicy()))
                 .transform(source -> circuitBreaker(routeTarget.provider()).run(source, Mono::error))
-                .retryWhen(createRetry(routeTarget.routePolicy()))
+                // 包装必须发生在 retryWhen 之前：重试器只认 AiGatewayUpstreamException 判定可重试，
+                // 裸的 WebClientRequestException 会在 filter 里被直接放行、不重试也不被包装
+                .onErrorMap(this::wrapTransportFailure)
+                .transform(source -> applyRetry(source, routeTarget.routePolicy()))
                 .timeout(resolveTimeout(routeTarget.routePolicy()))
                 .flatMap(upstreamBody -> adapter.fromUpstreamResponse(upstreamBody, canonicalRequest))
                 .map(responseBody -> pluginChainService.executeAfterResponse(PluginResponseContext.builder()
@@ -250,7 +260,9 @@ public class UpstreamCallExecutor {
                         response.bodyToFlux(String.class), response.bodyToMono(String.class).defaultIfEmpty(""),
                         routeTarget.routePolicy()))
                 .transform(source -> circuitBreaker(routeTarget.provider()).run(source, Flux::error))
-                .retryWhen(createRetry(routeTarget.routePolicy()))
+                // 与非流式同理：包装要在重试器看到异常之前完成
+                .onErrorMap(this::wrapTransportFailure)
+                .transform(source -> applyRetry(source, routeTarget.routePolicy()))
                 .timeout(resolveTimeout(routeTarget.routePolicy()))
                 .transform(upstreamFlux -> adapter.fromUpstreamSse(upstreamFlux, canonicalRequest))
                 .doOnNext(collector::accept)
@@ -325,15 +337,20 @@ public class UpstreamCallExecutor {
 
     /**
      * 将上游错误包装为可重试/不可重试异常，供重试策略判定。
+     * <p>
+     * 完整的上游响应体只留在异常 message 里（进日志），对外给出的是不含上游原文的摘要：
+     * 上游错误体常带 Key 掩码、账号与文档链接，原样回传等于把上游运维细节交给客户端。
      */
     private RuntimeException buildUpstreamException(int statusCode, String body, AiRoutePolicy routePolicy) {
         boolean retriable = routePolicy.getRetryStatusCodes().contains(statusCode);
         String message = "上游响应异常: status=" + statusCode + ", body=" + truncate(body);
+        String clientMessage = "上游响应异常: status=" + statusCode;
         if (statusCode == 429) {
             // 429 单独成类：熔断器按类名把它排除在失败率之外，避免一次瞬时限流摘掉整条渠道
-            return new AiGatewayUpstreamRateLimitedException(statusCode, message, retriable);
+            return new AiGatewayUpstreamRateLimitedException(statusCode, message, retriable,
+                    "上游渠道限流: status=" + statusCode);
         }
-        return new AiGatewayUpstreamException(statusCode, message, retriable);
+        return new AiGatewayUpstreamException(statusCode, message, retriable, clientMessage);
     }
 
     private String truncate(String body) {
@@ -344,17 +361,90 @@ public class UpstreamCallExecutor {
     }
 
     /**
+     * 把连接期失败（DNS 解析不了、连不上、握手失败、读超时）统一成上游异常。
+     * <p>
+     * 这类异常原本会一路冒到兜底分支，变成 500 {@code internal_error}，并把内部主机名写进响应体：
+     * <ul>
+     *   <li>500 归错了责任——这是“上游不可达”，不是网关自己坏了，客户端据此会误判可重试性；</li>
+     *   <li>回退链路也拦不到它——{@code isProviderChannelFault} 对非客户端异常返回 true 是对的，
+     *       但异常类型不对会让健康分/熔断看到的是一个“未知错误”。</li>
+     * </ul>
+     * 包装后统一是 502（或 429 以外的一律 502），对外只给短消息，主机名只进日志。
+     */
+    private Throwable wrapTransportFailure(Throwable throwable) {
+        if (throwable instanceof AiGatewayUpstreamException || throwable instanceof AiGatewayClientException) {
+            return throwable;
+        }
+        if (throwable instanceof WebClientRequestException
+                || throwable instanceof java.util.concurrent.TimeoutException
+                || throwable instanceof java.net.UnknownHostException
+                || throwable instanceof java.net.ConnectException
+                || throwable instanceof io.netty.handler.timeout.ReadTimeoutException) {
+            return new AiGatewayUpstreamException(503,
+                    "上游不可达: " + throwable.getClass().getSimpleName() + ": " + throwable.getMessage(),
+                    true,
+                    "上游不可达");
+        }
+        return throwable;
+    }
+
+    /**
      * 基于路由策略构建 Reactor 重试器。
+     */
+    /**
+     * 重试器不存在（不重试）时原样返回，避免让 {@code Retry.max(0)} 把错误再包一层。
+     */
+    private <T> Mono<T> applyRetry(Mono<T> source, AiRoutePolicy routePolicy) {
+        Retry retry = createRetry(routePolicy);
+        return retry == null ? source : source.retryWhen(retry);
+    }
+
+    private <T> Flux<T> applyRetry(Flux<T> source, AiRoutePolicy routePolicy) {
+        Retry retry = createRetry(routePolicy);
+        return retry == null ? source : source.retryWhen(retry);
+    }
+
+    /**
+     * 基于路由策略构建重试器；不重试时返回 null，由调用方跳过整段重试。
+     * <p>
+     * 不能返回 {@code Retry.max(0)} 了事：它在首个失败时同样会触发
+     * {@code onRetryExhaustedThrow}，把已经包装好的上游异常（502）再包一层成
+     * "重试耗尽"（504），错误码随之从"上游不可达"退化为"网关超时"。
      */
     private Retry createRetry(AiRoutePolicy routePolicy) {
         Integer maxRetries = routePolicy.getMaxRetries();
         if (maxRetries == null || maxRetries <= 0) {
-            return Retry.max(0);
+            return null;
         }
         return Retry.max(maxRetries)
                 .filter(retriableExceptionFilter())
-                .onRetryExhaustedThrow((retryBackoffSpec, retrySignal) -> new AiGatewayClientException(AiGatewayErrorCode.UPSTREAM_RETRY_EXHAUSTED,
-                        "上游重试耗尽: " + retrySignal.failure().getMessage()));
+                .onRetryExhaustedThrow((retryBackoffSpec, retrySignal) ->
+                        retryExhaustedException(retrySignal.failure()));
+    }
+
+    /**
+     * 重试耗尽后对外抛什么。
+     * <p>
+     * 上游最后给的是 429 时，不能统一折叠成 504：504 告诉客户端“网关超时”，
+     * 官方 SDK 会按超时策略处理（换连接、延长退避），而不是按限流退避，限流语义在出口处就丢了。
+     * 429 本身是网关能给出最准确结论的场景，用 {@link AiGatewayErrorCode#PROVIDER_RATE_LIMITED}
+     * 原样返回，客户端按 {@code Retry-After} 退避即可。
+     * <p>
+     * 其余（5xx、连接失败）保持 504：它们对客户端确实是“上游没能在时限内给出可用响应”。
+     * <p>
+     * 消息里只拼摘要，不拼上游原文：这条消息会出现在响应体的 {@code message} 字段里，
+     * 而上游错误体带 Key 掩码与控制台链接，不该回传给调用方（完整原文留在 cause 与日志里）。
+     */
+    private AiGatewayClientException retryExhaustedException(Throwable failure) {
+        String detail = failure instanceof AiGatewayUpstreamException upstreamException
+                ? upstreamException.getClientMessage()
+                : failure.getClass().getSimpleName();
+        if (failure instanceof AiGatewayUpstreamRateLimitedException) {
+            return new AiGatewayClientException(AiGatewayErrorCode.PROVIDER_RATE_LIMITED,
+                    "上游渠道限流（重试已达上限）: " + detail, failure);
+        }
+        return new AiGatewayClientException(AiGatewayErrorCode.UPSTREAM_RETRY_EXHAUSTED,
+                "上游重试耗尽: " + detail, failure);
     }
 
     /**

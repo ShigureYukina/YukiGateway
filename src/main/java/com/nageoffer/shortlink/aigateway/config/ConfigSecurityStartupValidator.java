@@ -64,6 +64,29 @@ public class ConfigSecurityStartupValidator {
         candidates.put("sync.price.url", properties.getSync().getPrice().getUrl());
 
         candidates.forEach((key, url) -> check(key, url, resolveDns, allowPrivateAddresses, prod));
+
+        warnWhenDataPlaneOpen(prod);
+    }
+
+    /**
+     * 数据面鉴权关闭时给一条能看见的告警。
+     * <p>
+     * {@code tenant.enabled=false} 时 {@code ApiKeyAuthService} 直接返回全局租户上下文，
+     * 客户端带不带 {@code Authorization}、带什么值都能调通。这是本地调试的默认设定，
+     * 但它在日志里没有任何痕迹 —— 用户照着 README 的 curl 示例（都带 Bearer）跑通后，
+     * 会以为 Key 校验生效了。这里把"此刻数据面对任何人开放"写进启动日志。
+     */
+    private void warnWhenDataPlaneOpen(boolean prod) {
+        if (properties.getTenant().isEnabled()) {
+            return;
+        }
+        String message = "数据面鉴权已关闭（tenant.enabled=false）：/v1/chat/completions 等端点不校验平台 API Key，"
+                + "任何调用方都按默认租户 " + properties.getTenant().getDefaultTenantId() + " 记账。"
+                + "需要校验请设置 tenant.enabled=true 并配置 api-keys";
+        if (prod) {
+            throw new IllegalStateException(message + "；prod 环境不允许数据面裸奔");
+        }
+        log.warn(message);
     }
 
     private void check(String key, String url, boolean resolveDns, boolean allowPrivateAddresses, boolean prod) {

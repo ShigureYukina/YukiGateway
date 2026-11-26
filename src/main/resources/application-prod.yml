@@ -23,6 +23,8 @@ management:
   endpoint:
     health:
       show-details: never
+      probes:
+        enabled: true
 
 short-link:
   ai-gateway:

@@ -36,6 +36,35 @@ class AiGatewayErrorMapperTest {
     }
 
     @Test
+    void shouldNotLeakUpstreamErrorBodyToClient() {
+        // 上游错误体常含 Key 掩码、账号与控制台链接，完整原文只该进日志
+        AiGatewayUpstreamException exception = new AiGatewayUpstreamException(
+                401,
+                "上游响应异常: status=401, body=Incorrect API key provided: sk-live-abc***xyz",
+                false,
+                "上游响应异常: status=401");
+
+        AiGatewayErrorRespDTO response = AiGatewayErrorMapper.toResponse(exception);
+
+        Assertions.assertEquals(401, response.getStatus());
+        Assertions.assertEquals("上游响应异常: status=401", response.getMessage());
+        Assertions.assertFalse(response.getMessage().contains("sk-live-abc"),
+                "错误体不得包含上游返回的 Key 线索");
+        // 但异常本身要保留原文，供日志排查
+        Assertions.assertTrue(exception.getMessage().contains("Incorrect API key"));
+    }
+
+    @Test
+    void shouldKeepLoggableDetailOnExceptionWhileExposingShortMessage() {
+        AiGatewayUpstreamException exception = new AiGatewayUpstreamException(
+                503, "上游响应异常: status=503, body=internal stack trace", true);
+
+        // 未显式传 clientMessage 时退化为原 message，避免既有代码静默丢信息
+        Assertions.assertEquals(exception.getMessage(), exception.getClientMessage());
+        Assertions.assertEquals(503, exception.getStatus());
+    }
+
+    @Test
     void shouldMapUnknownExceptionToInternalApiError() {
         AiGatewayErrorRespDTO response = AiGatewayErrorMapper.toResponse(new IllegalStateException("boom"));
 

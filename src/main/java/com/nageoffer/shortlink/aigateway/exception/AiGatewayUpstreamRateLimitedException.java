@@ -16,4 +16,8 @@ public class AiGatewayUpstreamRateLimitedException extends AiGatewayUpstreamExce
     public AiGatewayUpstreamRateLimitedException(Integer status, String message, boolean retriable) {
         super(status, message, retriable);
     }
+
+    public AiGatewayUpstreamRateLimitedException(Integer status, String message, boolean retriable, String clientMessage) {
+        super(status, message, retriable, clientMessage);
+    }
 }

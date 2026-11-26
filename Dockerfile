@@ -32,4 +32,10 @@ COPY --from=extract --chown=appuser /app/application/ ./
 USER appuser
 EXPOSE 8010
 ENV JAVA_OPTS=""
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS org.springframework.boot.loader.JarLauncher"]
+# 两点注意：
+# 1) Boot 3.2 起 JarLauncher 移入 launch 子包，旧路径 org.springframework.boot.loader.JarLauncher
+#    在 3.3 的 loader jar 里已不存在，写旧值会导致容器启动即 ClassNotFoundException。
+# 2) 不用 `sh -c "exec java ..."` 形式：那种写法会把 `docker run <image> --foo=bar` 附加的参数
+#    当成 sh 命令串的一部分直接丢弃，Spring 的命令行覆盖（如临时改上游地址）就静默失效。
+#    写成 "$@" 透传，附加参数才会真正落到 java 上。
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS org.springframework.boot.loader.launch.JarLauncher \"$@\"", "--"]

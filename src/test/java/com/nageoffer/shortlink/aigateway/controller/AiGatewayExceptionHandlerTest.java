@@ -10,9 +10,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
@@ -25,6 +27,38 @@ class AiGatewayExceptionHandlerTest {
         webTestClient = WebTestClient.bindToController(new ThrowingTestController())
                 .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties()))
                 .build();
+    }
+
+    @Test
+    void shouldKeepNotFoundAsNotFoundInsteadOfServerError() {
+        // 路径写错是请求侧问题，必须能和服务内部故障区分开
+        webTestClient.get()
+                .uri("/no-such-path")
+                .exchange()
+                .expectStatus().isNotFound();
+    }
+
+    @Test
+    void shouldRejectMissingRequiredQueryParameterAsBadRequest() {
+        webTestClient.get()
+                .uri("/test/needs-param")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(400)
+                .jsonPath("$.error.code").isEqualTo("invalid_request");
+    }
+
+    @Test
+    void shouldExposeRetryAfterForProviderRateLimit() {
+        webTestClient.post()
+                .uri("/test/provider-rate-limited")
+                .exchange()
+                .expectStatus().isEqualTo(429)
+                .expectHeader().exists("Retry-After")
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("provider_rate_limited")
+                .jsonPath("$.error.type").isEqualTo("rate_limit_error");
     }
 
     @Test
@@ -95,6 +129,17 @@ class AiGatewayExceptionHandlerTest {
         @PostMapping("/generic")
         Mono<String> generic() {
             return Mono.error(new IllegalStateException("boom"));
+        }
+
+        @GetMapping("/needs-param")
+        Mono<String> needsParam(@RequestParam("provider") String provider) {
+            return Mono.just(provider);
+        }
+
+        @PostMapping("/provider-rate-limited")
+        Mono<String> providerRateLimited() {
+            return Mono.error(new AiGatewayClientException(
+                    AiGatewayErrorCode.PROVIDER_RATE_LIMITED, "上游渠道限流（重试已达上限）"));
         }
     }
 }

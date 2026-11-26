@@ -103,10 +103,38 @@ class ConsoleSecurityAuditWebFilterTest {
         Mockito.when(consoleAuthService.authenticate(any()))
                 .thenThrow(new AiGatewayClientException(AiGatewayErrorCode.UNAUTHORIZED, "缺少 X-Console-Token"));
 
-        ServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/v1/rate-limit/config").build());
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/v1/rate-limit/config").build());
 
-        Assertions.assertThrows(AiGatewayClientException.class, () -> filter.filter(exchange, chain));
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        // 过滤器在 handler 之前，异常直接抛出去只会被 Spring 兜成 500 默认错误页；
+        // 正确行为是自己写 401 + 网关统一错误体
         Mockito.verify(chain, Mockito.never()).filter(any());
+        Assertions.assertEquals(401, exchange.getResponse().getStatusCode().value());
+        String body = exchange.getResponse().getBodyAsString().block();
+        Assertions.assertNotNull(body);
+        Assertions.assertTrue(body.contains("\"status\":401"), "错误体应带网关状态: " + body);
+        Assertions.assertTrue(body.contains("\"code\":\"invalid_api_key\""), "错误体应为网关错误码: " + body);
+        Assertions.assertNotNull(exchange.getResponse().getHeaders().getFirst("X-Request-Id"));
+    }
+
+    @Test
+    void shouldRejectWriteByViewerWithForbiddenInsteadOfServerError() {
+        properties.getSecurity().setEnabled(true);
+        stubPrincipal("viewer", "viewer");
+        Mockito.doThrow(new AiGatewayClientException(AiGatewayErrorCode.FORBIDDEN, "当前角色无写入权限"))
+                .when(consoleAuthService).assertWriteAllowed(any());
+
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/v1/rate-limit/config").build());
+
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        Mockito.verify(chain, Mockito.never()).filter(any());
+        Assertions.assertEquals(403, exchange.getResponse().getStatusCode().value());
+        String body = exchange.getResponse().getBodyAsString().block();
+        Assertions.assertNotNull(body);
+        Assertions.assertTrue(body.contains("\"status\":403"), "错误体应带网关状态: " + body);
     }
 
     @Test

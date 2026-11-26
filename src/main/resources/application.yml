@@ -55,6 +55,25 @@ management:
   endpoint:
     health:
       show-details: always
+      # 分组的用途是让探针问对问题：liveness 只回答"进程还活着吗"，
+      # readiness 才回答"现在能不能接流量"。合成一个总状态会让依赖抖动
+      # 直接把 Pod 重启（liveness 失败）而不是摘流量（readiness 失败）。
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: ping
+        readiness:
+          # 只把“进程活着且能接流量”必需的依赖放进就绪判定。
+          # r2dbc 刻意不在这里：DB 是可选依赖（tenant.persistence.enabled 默认 false），
+          # 写死会命中 spring.health.r2dbc.enabled=false 而被忽略；接了 DB 的部署若要让它参与就绪，
+          # 在部署侧覆盖 management.endpoint.health.group.readiness.include=ping,redis,r2dbc 即可
+          include: ping,redis
+  health:
+    r2dbc:
+      # 未开启 DB 持久化时不该把 MySQL 当健康依赖：否则本地/纯 Redis 部署
+      # 会拿到一个永远 DOWN 的 /actuator/health，探针把正常服务判死
+      enabled: ${AI_GATEWAY_TENANT_DB_ENABLED:false}
   metrics:
     distribution:
       # Spring Boot 自带的 http.server.requests 默认只导出 _count/_sum/_max，

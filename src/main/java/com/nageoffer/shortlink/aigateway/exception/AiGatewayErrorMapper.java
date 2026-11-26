@@ -2,6 +2,7 @@ package com.nageoffer.shortlink.aigateway.exception;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.nageoffer.shortlink.aigateway.dto.resp.AiGatewayErrorRespDTO;
+import org.springframework.web.ErrorResponse;
 
 /**
  * 异常到错误响应的统一映射。
@@ -14,9 +15,15 @@ public final class AiGatewayErrorMapper {
 
     private static final String TYPE_API_ERROR = "api_error";
 
+    private static final String TYPE_INVALID_REQUEST = "invalid_request_error";
+
     private static final String CODE_UPSTREAM_ERROR = "upstream_error";
 
     private static final String CODE_INTERNAL_ERROR = "internal_error";
+
+    private static final String CODE_INVALID_REQUEST = "invalid_request";
+
+    private static final String CODE_NOT_FOUND = "not_found";
 
     private AiGatewayErrorMapper() {
     }
@@ -38,6 +45,14 @@ public final class AiGatewayErrorMapper {
             }
             return 502;
         }
+        // 框架自带状态码的异常（路径不存在、方法不支持、缺参数）保留原 4xx：
+        // 一律当 500 会让客户端分不清“请求写错了”和“服务内部故障”
+        if (throwable instanceof ErrorResponse errorResponse) {
+            int status = errorResponse.getStatusCode().value();
+            if (status >= 400 && status < 500) {
+                return status;
+            }
+        }
         return 500;
     }
 
@@ -54,6 +69,12 @@ public final class AiGatewayErrorMapper {
         } else if (throwable instanceof AiGatewayUpstreamException) {
             type = TYPE_API_ERROR;
             code = CODE_UPSTREAM_ERROR;
+        } else if (throwable instanceof ErrorResponse errorResponse
+                && errorResponse.getStatusCode().value() >= 400
+                && errorResponse.getStatusCode().value() < 500) {
+            // 4xx 框架异常属于请求侧问题，不能标成 internal_error
+            type = TYPE_INVALID_REQUEST;
+            code = errorResponse.getStatusCode().value() == 404 ? CODE_NOT_FOUND : CODE_INVALID_REQUEST;
         } else {
             type = TYPE_API_ERROR;
             code = CODE_INTERNAL_ERROR;
@@ -89,6 +110,10 @@ public final class AiGatewayErrorMapper {
     }
 
     private static String messageOf(Throwable throwable) {
+        // 上游异常的完整原文只进日志，对外用不含上游内部细节的摘要
+        if (throwable instanceof AiGatewayUpstreamException upstreamException) {
+            return upstreamException.getClientMessage();
+        }
         String message = throwable.getMessage();
         return message == null || message.isBlank() ? TYPE_API_ERROR : message;
     }

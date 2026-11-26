@@ -94,16 +94,16 @@ flowchart LR
 ### 1) 前置依赖
 
 - JDK 17
-- Maven（`mvn`）
+- Maven（`mvn`，首次构建需要能访问 Maven 中央仓库；仓库未带 `mvnw`）
 - Docker（可选，推荐用于启动 Redis）
 
 ### 2) 启动依赖 / 一键全栈
 
 ```bash
+cp .env.example .env                # 一键全栈前必做：AI_GATEWAY_DB_PASSWORD 缺失时 compose 直接报错
 docker compose up -d redis          # 只起依赖，应用跑在宿主机/IDE
 docker compose up -d                # 一键全栈：redis + mysql + nacos + 应用镜像（Dockerfile 多阶段构建）
-                                    # 外加 prometheus(:9090) + grafana(:3000, admin/admin 仅本地)
-                                    # 前置：.env 里配置 AI_GATEWAY_DB_PASSWORD（模板见 .env.example）
+                                    # 外加 prometheus(:9090) + grafana(:3000, admin/admin 仅本地）
 ```
 
 ### 3) 启动网关（local profile）
@@ -112,7 +112,39 @@ docker compose up -d                # 一键全栈：redis + mysql + nacos + 应
 mvn spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-默认端口：`8010`
+默认端口：`8010`。local profile 关掉了 Nacos 注册与配置中心，避免后台客户端反复重连刷日志。
+
+控制台地址：<http://127.0.0.1:8010/gateway-console/index.html>（默认 `admin` / `admin123456`，仅本地用；
+根路径 `/` 不提供服务）。
+
+### 依赖与降级
+
+| 依赖 | 缺失时的行为 |
+|---|---|
+| Redis | 应用能启动、数据面能跑；配额 / 缓存 / 指标聚合启用后调用即失败 |
+| MySQL | 应用能启动；`tenant.persistence.enabled=false`（默认）时完全不连，也不参与健康判定 |
+| Nacos | local profile 已关闭；其他 profile 用 `optional:` 导入，连不上只告警 |
+
+健康端点：`/actuator/health` 是总状态，`/actuator/health/liveness` 只判进程存活，
+`/actuator/health/readiness` 含 Redis。**探针请用后两个分组**，不要拿总状态做存活判定——
+依赖抖动时总状态会是 DOWN，但进程其实健康。
+
+### 容器内覆盖配置
+
+镜像的 ENTRYPOINT 支持把 `docker run` 的附加参数透传给 Spring Boot，临时改上游地址不用重打包：
+
+```bash
+docker run --rm -p 8010:8010 \
+  -e REDIS_HOST=host.docker.internal \
+  shortlink-ai-gateway:local \
+  --short-link.ai-gateway.upstream.provider-base-url.openai=http://host.docker.internal:18080
+```
+
+### 鉴权默认值（务必看一眼）
+
+`short-link.ai-gateway.tenant.enabled` 默认是 `false`，此时**数据面不校验平台 API Key**：
+带不带 `Authorization`、带什么值都会按默认租户 `global` 记账。启动日志会打一条告警说明这件事。
+需要真鉴权请设 `tenant.enabled=true` 并配置 `tenant.api-keys`；prod profile 会拒绝在关闭状态下启动。
 
 ### 4) （可选）启用 MySQL / R2DBC 租户配置
 
@@ -220,10 +252,14 @@ curl "http://127.0.0.1:8010/v1/models" \
 
 ### 上游凭证
 
-网关不转发客户端传来的 `Authorization`，上游只认配置化的凭证：
+网关不转发客户端传来的 `Authorization`，上游只认配置化的凭证。
+
+凭证管理接口挂在 `AiTenantConfigController`（`/v1/tenant-config/**`）上，
+该控制器只在 `tenant.persistence.enabled=true`（即 `AI_GATEWAY_TENANT_DB_ENABLED=true` + 已建表）时注册。
+**不接 DB 时这些路径不存在，请求会返回 404**——此时改 `application.yml` 里的 `provider-credentials` 生效。
 
 ```bash
-# 平台级凭证（管理面，需控制台写权限）
+# 平台级凭证（管理面，需控制台写权限 + 已开启 DB 持久化）
 curl -X POST "http://127.0.0.1:8010/v1/tenant-config/provider-credentials/openai" \
   -H "X-Console-Token: <console-token>" -H "Content-Type: application/json" \
   -d '{"apiKey":"sk-xxx","authHeader":"Authorization","authScheme":"Bearer"}'
@@ -232,6 +268,15 @@ curl -X POST "http://127.0.0.1:8010/v1/tenant-config/provider-credentials/openai
 curl -X POST "http://127.0.0.1:8010/v1/tenant-config/provider-credentials/openai?tenantId=demo-tenant" \
   -H "X-Console-Token: <console-token>" -H "Content-Type: application/json" \
   -d '{"apiKey":"sk-tenant-xxx"}'
+```
+
+控制台令牌获取：
+
+```bash
+curl -X POST "http://127.0.0.1:8010/v1/security/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin123456"}'
+# 响应里的 token 即后续请求的 X-Console-Token
 ```
 
 ---
