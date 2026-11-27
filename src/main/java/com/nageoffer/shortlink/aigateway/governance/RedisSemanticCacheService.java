@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.governance;
 
+import com.alibaba.fastjson2.JSON;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
@@ -36,22 +37,22 @@ public class RedisSemanticCacheService implements SemanticCacheService {
     private final AiGatewayProperties properties;
 
     @Override
-    public Optional<String> find(String provider, String model, AiChatCompletionReqDTO request) {
+    public Optional<String> find(String provider, String model, String tenantId, AiChatCompletionReqDTO request) {
         if (!properties.getCache().isSemanticCacheEnabled()) {
             return Optional.empty();
         }
         String normalizedContent = normalizeContent(request);
-        if (isBlank(provider) || isBlank(model) || normalizedContent.isBlank()) {
+        if (isBlank(provider) || isBlank(model) || isBlank(tenantId) || normalizedContent.isBlank()) {
             return Optional.empty();
         }
         String contentHash = hashContent(normalizedContent);
-        String exactCacheKey = buildCacheKey(provider, model, contentHash);
+        String exactCacheKey = buildCacheKey(provider, model, tenantId, contentHash);
         String exactMatch = stringRedisTemplate.opsForValue().get(exactCacheKey);
         if (exactMatch != null) {
             return Optional.of(exactMatch);
         }
 
-        String indexKey = buildIndexKey(provider, model);
+        String indexKey = buildIndexKey(provider, model, tenantId);
         Set<String> indexedEntries = stringRedisTemplate.opsForZSet().reverseRange(indexKey, 0, -1);
         if (indexedEntries == null || indexedEntries.isEmpty()) {
             return Optional.empty();
@@ -68,7 +69,7 @@ public class RedisSemanticCacheService implements SemanticCacheService {
             if (similarity < threshold) {
                 continue;
             }
-            String response = stringRedisTemplate.opsForValue().get(buildCacheKey(provider, model, indexedContent.contentHash()));
+            String response = stringRedisTemplate.opsForValue().get(buildCacheKey(provider, model, tenantId, indexedContent.contentHash()));
             if (response != null) {
                 return Optional.of(response);
             }
@@ -78,18 +79,18 @@ public class RedisSemanticCacheService implements SemanticCacheService {
     }
 
     @Override
-    public void put(String provider, String model, AiChatCompletionReqDTO request, String response) {
+    public void put(String provider, String model, String tenantId, AiChatCompletionReqDTO request, String response) {
         if (!properties.getCache().isSemanticCacheEnabled()) {
             return;
         }
         String normalizedContent = normalizeContent(request);
-        if (isBlank(provider) || isBlank(model) || normalizedContent.isBlank() || isBlank(response)) {
+        if (isBlank(provider) || isBlank(model) || isBlank(tenantId) || normalizedContent.isBlank() || isBlank(response)) {
             return;
         }
         Duration ttl = properties.getCache().getTtl();
         String contentHash = hashContent(normalizedContent);
-        String exactCacheKey = buildCacheKey(provider, model, contentHash);
-        String indexKey = buildIndexKey(provider, model);
+        String exactCacheKey = buildCacheKey(provider, model, tenantId, contentHash);
+        String indexKey = buildIndexKey(provider, model, tenantId);
         long now = System.currentTimeMillis();
 
         String indexValue = toIndexedValue(contentHash, truncateForIndex(normalizedContent));
@@ -129,12 +130,20 @@ public class RedisSemanticCacheService implements SemanticCacheService {
         if (request == null || request.getMessages() == null || request.getMessages().isEmpty()) {
             return "";
         }
+        // 必须纳入 system / assistant / tool 消息与工具调用元数据：
+        // 只看 user 文本会让「同 user 问题、不同 system 指令或不同工具」互相命中（审计 A5/A6）。
         return request.getMessages().stream()
                 .filter(Objects::nonNull)
-                .filter(message -> "user".equalsIgnoreCase(message.getRole()))
-                .map(AiChatCompletionMessage::getContent)
-                .filter(Objects::nonNull)
-                .map(ContentTextExtractor::text)
+                .map(message -> {
+                    String role = message.getRole() == null ? "" : message.getRole().toLowerCase();
+                    String content = message.getContent() == null
+                            ? ""
+                            : ContentTextExtractor.text(message.getContent());
+                    String extra = message.getUnmapped() == null || message.getUnmapped().isEmpty()
+                            ? ""
+                            : JSON.toJSONString(message.getUnmapped());
+                    return role + ":" + content + (extra.isEmpty() ? "" : ":" + extra);
+                })
                 .map(String::trim)
                 .filter(content -> !content.isBlank())
                 .map(content -> content.toLowerCase().replaceAll("\\s+", " "))
@@ -142,12 +151,13 @@ public class RedisSemanticCacheService implements SemanticCacheService {
                 .trim();
     }
 
-    private String buildCacheKey(String provider, String model, String contentHash) {
-        return SEMANTIC_CACHE_PREFIX + provider + ":" + model + ":" + contentHash;
+    private String buildCacheKey(String provider, String model, String tenantId, String contentHash) {
+        // 租户段必须在最前：否则同一 provider/model 下不同租户的内容会互相命中（审计 A4）
+        return SEMANTIC_CACHE_PREFIX + tenantId + ":" + provider + ":" + model + ":" + contentHash;
     }
 
-    private String buildIndexKey(String provider, String model) {
-        return SEMANTIC_INDEX_PREFIX + provider + ":" + model;
+    private String buildIndexKey(String provider, String model, String tenantId) {
+        return SEMANTIC_INDEX_PREFIX + tenantId + ":" + provider + ":" + model;
     }
 
     private String hashContent(String normalizedContent) {

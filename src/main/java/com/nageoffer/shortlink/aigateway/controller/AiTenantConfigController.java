@@ -147,12 +147,7 @@ public class AiTenantConfigController {
     }
 
     private String requiredApiKey(Map<String, Object> request) {
-        Object value = request == null ? null : request.get("apiKey");
-        String apiKey = value == null ? null : String.valueOf(value).trim();
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new AiGatewayClientException(AiGatewayErrorCode.BAD_REQUEST, "缺少 apiKey");
-        }
-        return apiKey;
+        return RequestParams.requireText(request, "apiKey");
     }
 
     @Operation(summary = "查询租户模型策略")

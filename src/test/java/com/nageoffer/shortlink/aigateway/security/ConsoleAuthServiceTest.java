@@ -96,6 +96,45 @@ class ConsoleAuthServiceTest {
                 Assertions.assertThrows(AiGatewayClientException.class, () -> service.login("admin", "")).getErrorCode());
     }
 
+    @Test
+    void shouldRejectTokenAfterLogout() {
+        AiGatewayProperties properties = baseProperties(true);
+        ConsoleAuthService service = new ConsoleAuthService(properties, new JwtTokenService(properties));
+        String token = service.login("admin", "pwd-admin").token();
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Console-Token", token);
+        Assertions.assertEquals("admin", service.authenticate(headers).username());
+
+        service.logout(token);
+
+        AiGatewayClientException ex = Assertions.assertThrows(AiGatewayClientException.class,
+                () -> service.authenticate(headers));
+        Assertions.assertEquals(AiGatewayErrorCode.UNAUTHORIZED, ex.getErrorCode());
+    }
+
+    @Test
+    void shouldRejectExpiredSessionEvenWhenJwtStillValid() {
+        AiGatewayProperties properties = baseProperties(true);
+        // JWT 有效期 60 分钟，但注册表里的会话已过期——必须按会话失效处理
+        ConsoleAuthService service = new ConsoleAuthService(properties, new JwtTokenService(properties));
+        String token = service.login("admin", "pwd-admin").token();
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Console-Token", token);
+        Assertions.assertDoesNotThrow(() -> service.authenticate(headers));
+
+        // 直接把会话表里的记录改为已过期
+        SessionRegistry registry = new SessionRegistry();
+        // 用可控注册表重建 service 以注入过期记录
+        ConsoleAuthService controlled = new ConsoleAuthService(properties, new JwtTokenService(properties),
+                new PasswordEncoderSupport(), registry);
+        registry.register(new SessionRegistry.SessionInfo(token, "admin", "admin", java.time.Instant.now().minusSeconds(1)));
+        AiGatewayClientException ex = Assertions.assertThrows(AiGatewayClientException.class,
+                () -> controlled.authenticate(headers));
+        Assertions.assertEquals(AiGatewayErrorCode.UNAUTHORIZED, ex.getErrorCode());
+    }
+
     private AiGatewayProperties baseProperties(boolean securityEnabled) {
         AiGatewayProperties properties = new AiGatewayProperties();
         properties.getSecurity().setEnabled(securityEnabled);

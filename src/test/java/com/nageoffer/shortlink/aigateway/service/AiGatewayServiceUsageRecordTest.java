@@ -329,7 +329,7 @@ class AiGatewayServiceUsageRecordTest {
         Mockito.when(aiCacheKeyService.build(Mockito.any(), Mockito.anyString(), Mockito.anyString(), Mockito.any())).thenReturn("cache-key");
         // 精确缓存未命中，落到语义缓存
         Mockito.when(redisResponseCacheService.get("cache-key")).thenReturn(Mono.empty());
-        Mockito.when(semanticCacheService.find(Mockito.anyString(), Mockito.anyString(), Mockito.any()))
+        Mockito.when(semanticCacheService.find(Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.any()))
                 .thenReturn(Optional.of("semantic-body"));
 
         AiGatewayProperties gatewayProperties = new AiGatewayProperties();

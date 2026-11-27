@@ -30,6 +30,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.ReactiveTransactionManager;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -60,6 +62,20 @@ public class TenantConfigManagementService {
     private final SecretCipher secretCipher;
 
     private final SecretHasher secretHasher;
+
+    /**
+     * 可选的事务管理器：只在接了 R2DBC 且 Spring 提供事务管理器时注入。
+     * <p>
+     * 用于把 deleteTenant 的 8 步链式删除包进一个事务——R2DBC 下 {@code @Transactional}
+     * 无效，必须用 {@link TransactionalOperator}。单测与未接库的装配为 null，此时退化为
+     * 无事务的透传（行为与改造前一致）。
+     */
+    private ReactiveTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    public void setTransactionManager(ReactiveTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
+    }
 
     /**
      * 不加密的装配：给单测与"接库但没配主密钥"的场景用，行为与加固前完全一致。
@@ -435,7 +451,7 @@ public class TenantConfigManagementService {
 
     public Mono<Map<String, Object>> deleteTenant(String tenantId) {
         assertPersistenceEnabled();
-        return tenantApiKeyRepository.deleteAllByTenantId(tenantId)
+        Mono<Map<String, Object>> deletion = tenantApiKeyRepository.deleteAllByTenantId(tenantId)
                 .then(providerCredentialRepository.deleteAllByTenantId(tenantId))
                 .then(tenantModelAllowedRepository.deleteAllByTenantId(tenantId))
                 .then(tenantModelMappingRepository.deleteAllByTenantId(tenantId))
@@ -445,6 +461,12 @@ public class TenantConfigManagementService {
                 .then(tenantRepository.deleteByTenantId(tenantId))
                 .then(tenantConfigQueryService.refreshFromDatabaseReactive())
                 .thenReturn(Map.of("tenantId", tenantId, "deleted", true));
+        if (transactionManager == null) {
+            // 未接库/单测：无事务管理器，退化为改造前的透传行为
+            return deletion;
+        }
+        // R2DBC 下 @Transactional 无效；8 步删除必须同生共死，中途失败整体回滚（审计 A16）
+        return TransactionalOperator.create(transactionManager).transactional(deletion);
     }
 
     public Mono<Map<String, Object>> deleteTenantApp(String tenantId, String appId) {

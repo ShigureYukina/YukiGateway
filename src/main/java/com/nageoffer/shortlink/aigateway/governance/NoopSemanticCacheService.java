@@ -16,18 +16,12 @@ public class NoopSemanticCacheService implements SemanticCacheService {
     private final AiGatewayProperties properties;
 
     @Override
-    public Optional<String> find(String provider, String model, AiChatCompletionReqDTO request) {
-        if (!properties.getCache().isSemanticCacheEnabled()) {
-            return Optional.empty();
-        }
+    public Optional<String> find(String provider, String model, String tenantId, AiChatCompletionReqDTO request) {
         return Optional.empty();
     }
 
     @Override
-    public void put(String provider, String model, AiChatCompletionReqDTO request, String response) {
-        if (!properties.getCache().isSemanticCacheEnabled()) {
-            return;
-        }
-        // 兜底实现：当语义缓存未启用或未装配 Redis 实现时，不执行具体存储。
+    public void put(String provider, String model, String tenantId, AiChatCompletionReqDTO request, String response) {
+        // 兜底实现：语义缓存未启用或未装配 Redis 实现时，不执行具体存储。
     }
 }

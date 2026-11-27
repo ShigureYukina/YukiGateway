@@ -4,6 +4,7 @@ import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 /**
@@ -123,8 +125,10 @@ public class AiSafetyGuard {
             }
             try {
                 result = Pattern.compile(regex).matcher(result).replaceAll(mask);
-            } catch (Exception ignored) {
-                // ignore invalid regex in runtime config
+            } catch (Exception ex) {
+                // 非法正则此前被静默吞掉：规则写错时表现为"没检测到"，无任何痕迹（审计 A8）。
+                // 默认只告警不拒绝，避免一条坏规则让整个数据面不可用。
+                log.warn("illegal PII regex ignored: {}", regex, ex);
             }
         }
         return result;
@@ -170,8 +174,9 @@ public class AiSafetyGuard {
                 if (Pattern.compile(regex).matcher(content).find()) {
                     return true;
                 }
-            } catch (Exception ignored) {
-                // ignore invalid regex in runtime config
+            } catch (Exception ex) {
+                // 同上：非法正则只告警，不让一条坏规则拖垮整个请求（审计 A8）
+                log.warn("illegal injection regex ignored: {}", regex, ex);
             }
         }
         return false;

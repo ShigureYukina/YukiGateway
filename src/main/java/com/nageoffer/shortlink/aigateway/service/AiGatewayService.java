@@ -220,7 +220,7 @@ public class AiGatewayService {
                     recordCacheHit(CacheHitKind.EXACT, span, routing, tenantContext, requestId);
                     return Mono.just(cached);
                 })
-                .switchIfEmpty(Mono.defer(() -> findSemanticCached(routing, request)
+                .switchIfEmpty(Mono.defer(() -> findSemanticCached(routing, request, tenantContext)
                         .flatMap(semanticCached -> {
                             recordCacheHit(CacheHitKind.SEMANTIC, span, routing, tenantContext, requestId);
                             return Mono.just(semanticCached);
@@ -300,8 +300,8 @@ public class AiGatewayService {
         }
     }
 
-    private Mono<String> findSemanticCached(AiRoutingResult routing, AiChatCompletionReqDTO request) {
-        return Mono.fromCallable(() -> semanticCacheService.find(routing.getProvider(), routing.getProviderModel(), request))
+    private Mono<String> findSemanticCached(AiRoutingResult routing, AiChatCompletionReqDTO request, TenantContext tenantContext) {
+        return Mono.fromCallable(() -> semanticCacheService.find(routing.getProvider(), routing.getProviderModel(), tenantContext.tenantId(), request))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(optional -> optional.map(Mono::just).orElseGet(Mono::empty))
                 .onErrorResume(ex -> {
@@ -320,7 +320,7 @@ public class AiGatewayService {
         redisResponseCacheService.put(cacheKey, body, properties.getCache().getTtl())
                 .subscribe(ignored -> {
                 }, ex -> log.warn("failed to write response cache: requestId={}", requestId, ex));
-        Mono.fromRunnable(() -> semanticCacheService.put(routing.getProvider(), routing.getProviderModel(), request, body))
+        Mono.fromRunnable(() -> semanticCacheService.put(routing.getProvider(), routing.getProviderModel(), tenantContext.tenantId(), request, body))
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(ignored -> {
                 }, ex -> log.warn("failed to write semantic cache: requestId={}", requestId, ex));
