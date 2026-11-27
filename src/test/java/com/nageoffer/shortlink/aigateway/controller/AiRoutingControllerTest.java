@@ -29,7 +29,7 @@ class AiRoutingControllerTest {
         routingPlanResolver = Mockito.mock(RoutingPlanResolver.class);
         runtimeConfigPublisher = Mockito.mock(RuntimeConfigPublisher.class);
         Mockito.when(runtimeConfigPublisher.save(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(1)));
-        webTestClient = WebTestClient.bindToController(
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(
                 new AiRoutingController(providerRoutingService, routingPlanResolver, runtimeConfigPublisher)).build();
     }
 

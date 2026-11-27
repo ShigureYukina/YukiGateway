@@ -30,7 +30,7 @@ class AiRateLimitControllerTest {
         runtimeConfigPublisher = Mockito.mock(RuntimeConfigPublisher.class);
         // 原样回吐 view：这样"响应里能看到刚改的值"这条断言仍然只验证 controller 自己
         Mockito.when(runtimeConfigPublisher.save(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(1)));
-        webTestClient = WebTestClient.bindToController(
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(
                 new AiRateLimitController(properties, redisTokenQuotaService, runtimeConfigPublisher)).build();
     }
 
@@ -64,6 +64,20 @@ class AiRateLimitControllerTest {
 
         // 改内存之后必须交给配置中心收尾（落库 + 通知其他实例）
         Mockito.verify(runtimeConfigPublisher).save(eq(RuntimeConfigDomain.RATE_LIMIT), any());
+    }
+
+    @Test
+    void shouldReturnGatewayErrorBodyWhenUsageQueryMissesRequiredParam() {
+        // 缺 provider/model 是调用方写错了，必须回 400 且是网关统一错误体。
+        // 这条靠 @ControllerAdvice：不挂 advice 时状态码也是 400，
+        // 但消息是框架默认的英文提示，控制台拿不到 error.code 无法分类展示。
+        webTestClient.get()
+                .uri("/v1/rate-limit/usage")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(400)
+                .jsonPath("$.error.code").isEqualTo("invalid_request");
     }
 
     @Test

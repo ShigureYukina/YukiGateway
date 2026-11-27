@@ -40,7 +40,7 @@ class AiSecurityControllerTest {
         auditLogService = Mockito.mock(AuditLogService.class);
         runtimeConfigPublisher = Mockito.mock(RuntimeConfigPublisher.class);
         Mockito.when(runtimeConfigPublisher.save(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(1)));
-        webTestClient = WebTestClient.bindToController(
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(
                 new AiSecurityController(properties, consoleAuthService, auditLogService, runtimeConfigPublisher)).build();
     }
 
@@ -124,6 +124,30 @@ class AiSecurityControllerTest {
                 .expectBody()
                 .jsonPath("$.success").isEqualTo(false)
                 .jsonPath("$.message").isEqualTo("请输入用户名与密码");
+    }
+
+    @Test
+    void shouldMapForceFlagRejectionToGatewayErrorBodyOverHttp() {
+        // 上面那条直接调方法断言异常类型；这里走一遍 HTTP，确认 advice 真把它翻成了
+        // 400 + 统一错误体。两条合起来才说明"拒绝"在线上是可见的、可解析的。
+        System.setProperty(RuntimeConfigSupport.SECURITY_FORCE_ENABLED_KEY, "true");
+        try {
+            properties.getSecurity().setEnabled(true);
+            Mockito.when(consoleAuthService.authenticate(any()))
+                    .thenReturn(new ConsoleAuthService.AuthPrincipal("admin", "admin"));
+
+            webTestClient.post()
+                    .uri("/v1/security/config")
+                    .header("X-Console-Token", "token-1")
+                    .bodyValue(Map.of("enabled", false))
+                    .exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.status").isEqualTo(400)
+                    .jsonPath("$.error.code").isEqualTo("invalid_request");
+        } finally {
+            System.clearProperty(RuntimeConfigSupport.SECURITY_FORCE_ENABLED_KEY);
+        }
     }
 
     @Test

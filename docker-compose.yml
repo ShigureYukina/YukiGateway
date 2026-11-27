@@ -3,7 +3,9 @@ services:
     image: ${IMAGE_PREFIX:-}redis:7.2-alpine
     container_name: ai-gateway-redis
     ports:
-      - "6379:6379"
+      # 宿主端口可覆盖：本机常有别的 Redis 占着 6379，容器之间走服务名不受影响，
+      # 只有想从宿主机直接连 6379 时才需要这个映射。
+      - "${AI_GATEWAY_REDIS_PORT:-6379}:6379"
     command: ["redis-server", "--appendonly", "yes"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -22,10 +24,23 @@ services:
     container_name: ai-gateway-app
     ports:
       - "8010:8010"
+    # 把 .env 整体注入容器。不加这一行，.env 里的变量只参与 compose 文件里的 ${} 插值，
+    # 不会出现在容器环境里 —— 而 environment: 是白名单，只有下面列出的几个能进去。
+    # 后果是 .env.example 里那 20 多个 AI_GATEWAY_* 开关在容器里全部读不到默认值以外的配置，
+    # 而且不会报错：改了开关以为生效，实际静默无效。
+    # environment: 优先级高于 env_file，所以下面几条容器内拓扑不会被 .env 覆盖。
+    env_file:
+      - .env
     environment:
       REDIS_HOST: redis
       AI_GATEWAY_R2DBC_URL: r2dbc:pool:mysql://mysql:3306/ai_gateway
       AI_GATEWAY_DB_PASSWORD: ${AI_GATEWAY_DB_PASSWORD:?请在 .env 中配置 AI_GATEWAY_DB_PASSWORD}
+      # compose 起 MySQL 就必须真的用它：否则 MySQL 起着、app 等它 healthy、
+      # Flyway 因 persistence.enabled=false 直接 return，最后库里一张表都没有，
+      # 而健康检查全程绿 —— 静默空转。这里给 true，.env 里显式写 false 仍然能覆盖。
+      # 注意 .env.example 的默认值也必须同步成 true，否则新人复制过去就是关闭状态，
+      # 这一行的兜底永远轮不到（env_file 注入的值优先级高于这里）。
+      AI_GATEWAY_TENANT_DB_ENABLED: ${AI_GATEWAY_TENANT_DB_ENABLED:-true}
       TZ: Asia/Shanghai
     depends_on:
       redis:

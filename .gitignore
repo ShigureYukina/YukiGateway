@@ -21,6 +21,8 @@ NUL
 # Environment
 .env
 .env.*
+# 例外：模板文件必须入库，否则 clone 下来没有东西可复制给 .env
+!.env.example
 
 # Database / local data
 *.db

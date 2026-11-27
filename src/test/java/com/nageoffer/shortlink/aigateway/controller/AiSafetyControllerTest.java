@@ -26,7 +26,7 @@ class AiSafetyControllerTest {
         properties = new AiGatewayProperties();
         runtimeConfigPublisher = Mockito.mock(RuntimeConfigPublisher.class);
         Mockito.when(runtimeConfigPublisher.save(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(1)));
-        webTestClient = WebTestClient.bindToController(new AiSafetyController(properties, runtimeConfigPublisher)).build();
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(new AiSafetyController(properties, runtimeConfigPublisher)).build();
     }
 
     @Test

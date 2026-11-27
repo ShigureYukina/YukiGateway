@@ -24,7 +24,7 @@ class AiAuditControllerTest {
     void setUp() {
         consoleAuthService = Mockito.mock(ConsoleAuthService.class);
         auditLogService = Mockito.mock(AuditLogService.class);
-        webTestClient = WebTestClient.bindToController(new AiAuditController(consoleAuthService, auditLogService)).build();
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(new AiAuditController(consoleAuthService, auditLogService)).build();
     }
 
     @Test
@@ -51,6 +51,25 @@ class AiAuditControllerTest {
                 .jsonPath("$.actor").isEqualTo("alice")
                 .jsonPath("$.items.length()").isEqualTo(1)
                 .jsonPath("$.items[0].action").isEqualTo("UPDATE");
+    }
+
+    @Test
+    void shouldMapUnauthenticatedAccessToGatewayErrorBody() {
+        // 控制器不自己捕获鉴权异常，直接抛给 advice。
+        // 这条守的是「异常真的被 advice 接住了」：不挂 advice 时拿到 500 或框架默认错误体。
+        Mockito.when(consoleAuthService.authenticate(any()))
+                .thenThrow(new com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException(
+                        com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode.UNAUTHORIZED, "缺少控制台令牌"));
+
+        webTestClient.get()
+                .uri("/v1/audit/logs?limit=10")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().exists("X-Request-Id")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401)
+                .jsonPath("$.error.code").isEqualTo("invalid_api_key")
+                .jsonPath("$.error.message").isEqualTo("缺少控制台令牌");
     }
 
     @Test

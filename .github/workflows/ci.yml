@@ -72,3 +72,55 @@ jobs:
           echo "::error::container failed to become healthy"
           docker logs ai-gateway-app | tail -80
           exit 1
+
+  # J3 最简依赖档：不启任何外部依赖，服务必须能起、健康端点必须 UP。
+  # 上面 docker job 覆盖「全栈」组合，这里补「无 Redis 无 MySQL」组合。
+  # 这两种组合此前只有手工实测记录（docs/qa/test-points.md 的 T2 表），没有自动化守卫。
+  # 一旦有人给健康检查加了新的就绪依赖，全栈跑得通但裸机起不来，这条 job 会先红。
+  no-dependency-startup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build jar
+        run: mvn -B -DskipTests package
+
+      - name: Start without Redis or MySQL
+        run: |
+          java -jar target/shortlink-ai-gateway.jar \
+            --server.port=8010 \
+            --short-link.ai-gateway.tenant.persistence.enabled=false \
+            > gateway.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fs http://localhost:8010/actuator/health | grep -q '"status":"UP"'; then
+              echo "healthy without any external dependency"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::gateway did not become healthy without Redis/MySQL"
+          tail -100 gateway.log
+          exit 1
+
+      - name: Data plane must answer instead of hanging
+        run: |
+          # 无依赖时数据面允许失败，但必须在 10 秒内给出响应。
+          # 挂死比报错更难排查，这条卡的是「有依赖才连、没依赖就阻塞」这类退化。
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+            -X POST http://localhost:8010/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}' || echo "timeout")
+          echo "data plane responded with: $code"
+          if [ "$code" = "timeout" ]; then
+            echo "::error::data plane hung without external dependencies"
+            tail -60 gateway.log
+            exit 1
+          fi

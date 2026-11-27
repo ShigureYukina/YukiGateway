@@ -22,7 +22,7 @@ class AiTraceControllerTest {
         bus.publish(event("req-1", AiRequestTraceEvent.STAGE_ROUTING));
         bus.publish(event("req-1", AiRequestTraceEvent.STAGE_COMPLETED));
 
-        WebTestClient client = WebTestClient.bindToController(new AiTraceController(bus)).build();
+        WebTestClient client = GatewayTestClientSupport.bindWithGatewayAdvice(new AiTraceController(bus)).build();
 
         client.get()
                 .uri("/v1/trace/recent?limit=10")

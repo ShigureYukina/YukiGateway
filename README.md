@@ -104,13 +104,16 @@ docker compose up -d                # 一键全栈：redis + mysql + 应用镜�
                                     # 外加 prometheus(:9090) + grafana(:3000, admin/admin 仅本地）
 ```
 
-### 3) 启动网关（local profile）
+### 3) 启动网关
 
 ```bash
-mvn spring-boot:run -Dspring-boot.run.profiles=local
+mvn spring-boot:run
 ```
 
 默认端口：`8010`。
+
+不需要传 profile：`application.yml` 的默认值就是本地开发配置（免登录、无 Redis 也能起、不连 MySQL）。
+生产用 `prod` profile，见 `application-prod.yml`。
 
 控制台地址：<http://127.0.0.1:8010/gateway-console/index.html>（默认 `admin` / `admin123456`，仅本地用；
 根路径 `/` 不提供服务）。
@@ -141,7 +144,12 @@ docker run --rm -p 8010:8010 \
 
 `short-link.ai-gateway.tenant.enabled` 默认是 `false`，此时**数据面不校验平台 API Key**：
 带不带 `Authorization`、带什么值都会按默认租户 `global` 记账。启动日志会打一条告警说明这件事。
-需要真鉴权请设 `tenant.enabled=true` 并配置 `tenant.api-keys`；prod profile 会拒绝在关闭状态下启动。
+需要真鉴权请设 `AI_GATEWAY_TENANT_ENABLED=true` 并配置 `tenant.api-keys`；prod profile 会拒绝在关闭状态下启动。
+
+> **环境变量一律用 `AI_GATEWAY_*` 这一套**（yml 里每个开关都写成 `${AI_GATEWAY_XXX:默认值}`）。
+> Spring 也认 `SHORTLINK_AIGATEWAY_TENANT_ENABLED` 这种由配置键推导出来的写法，但它反直觉、
+> 与其余 20 多个开关的命名不一致，**不要用** —— 按它配了会以为没生效。
+
 
 ### 4) （可选）启用 MySQL / R2DBC 租户配置
 
@@ -389,6 +397,10 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -w /app <maven-ima
     数据源与看板自动 provision，覆盖租户请求/时延/Token/成本/配额/缓存与 JVM。指标契约与单位约定
     （时延导出值为秒）以 `/actuator/prometheus` 实际输出为准
 - **健康检查**：`/actuator/health`
+- **调用明细存放位置**：每请求的调用记录只进 Redis（`AiGatewayMetricsRecorder` 的 Lua 脚本写入，
+  账单导出 `/v1/billing/export` 也从 Redis 读，保留 7 天）。迁移脚本里另建了 `ai_call_record` 表，
+  但当前版本**没有任何代码写它**，它恒为空——这是留给「明细落关系库做长周期留存」的位置，
+  不是故障，别照着它排查「调用记录丢了」
 - **响应头**：所有响应带 `X-Request-Id`；配额超限额外带 `Retry-After`；
   开启限流后，模型调用响应带 `x-ratelimit-limit-tokens` / `x-ratelimit-remaining-tokens`（含 `-day` 变体）
 - **错误体**：OpenAI 兼容 `{"error":{"message","type","code","param"}}`，官方 SDK 可直接分类与重试

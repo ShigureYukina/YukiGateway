@@ -36,7 +36,7 @@ class AiRuntimeConfigControllerTest {
         Mockito.when(runtimeConfigPublisher.reset(any())).thenReturn(Mono.empty());
 
         controller = new AiRuntimeConfigController(properties, runtimeConfigService, runtimeConfigPublisher);
-        webTestClient = WebTestClient.bindToController(controller).build();
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(controller).build();
     }
 
     @Test
@@ -84,5 +84,22 @@ class AiRuntimeConfigControllerTest {
         Assertions.assertEquals(AiGatewayErrorCode.BAD_REQUEST, ex.getErrorCode());
         Assertions.assertTrue(ex.getMessage().contains("rateLimit"), "错误信息里要列出可用域，省一次查文档");
         Mockito.verify(runtimeConfigPublisher, Mockito.never()).reset(any());
+    }
+
+    @Test
+    void shouldMapUnknownDomainToGatewayErrorBodyOverHttp() {
+        // 上面那条直接调方法断言异常；这里走 HTTP，确认 advice 把它翻成 400 + 统一错误体。
+        // 单独一条的价值：控制器返回的是 Mono，异常在订阅时才冒出来，
+        // 由 Spring 转交给 advice 的路径和「同步抛异常」不是同一条。
+        webTestClient.delete()
+                .uri("/v1/runtime-config/nope")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(400)
+                .jsonPath("$.error.code").isEqualTo("invalid_request")
+                .jsonPath("$.error.message").value(message ->
+                        Assertions.assertTrue(String.valueOf(message).contains("rateLimit"),
+                                "错误体里同样要列出可用域，实际: " + message));
     }
 }

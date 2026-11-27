@@ -23,7 +23,7 @@ class AiPluginControllerTest {
         properties = new AiGatewayProperties();
         runtimeConfigPublisher = Mockito.mock(RuntimeConfigPublisher.class);
         Mockito.when(runtimeConfigPublisher.save(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(1)));
-        webTestClient = WebTestClient.bindToController(new AiPluginController(properties, runtimeConfigPublisher)).build();
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(new AiPluginController(properties, runtimeConfigPublisher)).build();
     }
 
     @Test
@@ -48,5 +48,18 @@ class AiPluginControllerTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.pluginEnabledMap").exists();
+    }
+
+    @Test
+    void shouldMapMissingToggleParamToGatewayErrorBody() {
+        // name 是 @RequestParam 必填，缺了由 Spring 抛 ServerWebInputException。
+        // 不挂 advice 时状态码也是 400，但响应体是框架默认形状，控制台读不到 error.code。
+        webTestClient.post()
+                .uri("/v1/plugins/toggle?enabled=false")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(400)
+                .jsonPath("$.error.code").isEqualTo("invalid_request");
     }
 }

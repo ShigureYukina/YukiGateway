@@ -18,7 +18,7 @@ class AiObservabilityControllerTest {
     @BeforeEach
     void setUp() {
         metricsRecorder = Mockito.mock(AiGatewayMetricsRecorder.class);
-        webTestClient = WebTestClient.bindToController(new AiObservabilityController(metricsRecorder)).build();
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(new AiObservabilityController(metricsRecorder)).build();
     }
 
     @Test

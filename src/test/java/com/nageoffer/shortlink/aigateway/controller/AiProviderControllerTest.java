@@ -34,7 +34,7 @@ class AiProviderControllerTest {
     @BeforeEach
     void setUp() {
         probe = Mockito.mock(UpstreamModelProbe.class);
-        webTestClient = WebTestClient.bindToController(new AiProviderController(probe, properties(true))).build();
+        webTestClient = GatewayTestClientSupport.bindWithGatewayAdvice(new AiProviderController(probe, properties(true))).build();
     }
 
     @Test
@@ -71,7 +71,7 @@ class AiProviderControllerTest {
     void shouldRejectPrivateBaseUrlWhenPrivateAddressesAreNotAllowed() {
         // prod 的默认姿态：allow-private-addresses=false。127.0.0.1 必须被拦在发请求之前，
         // 否则"测试连接"就成了一个能扫内网的可达端点。
-        WebTestClient strictClient = WebTestClient.bindToController(
+        WebTestClient strictClient = GatewayTestClientSupport.bindWithGatewayAdvice(
                 new AiProviderController(probe, properties(false))).build();
 
         strictClient.post().uri("/v1/providers/models")
@@ -87,7 +87,7 @@ class AiProviderControllerTest {
     @Test
     void shouldRejectMetadataHostEvenWhenPrivateAddressesAreAllowed() {
         // 元数据主机名不受开关影响：放行私网是为了本地调试，不是为了能读实例凭证
-        WebTestClient client = WebTestClient.bindToController(
+        WebTestClient client = GatewayTestClientSupport.bindWithGatewayAdvice(
                 new AiProviderController(probe, properties(true))).build();
 
         client.post().uri("/v1/providers/models")
