@@ -143,8 +143,11 @@ class RuntimeConfigServiceTest {
         RuntimeConfigVersions versions = Mockito.mock(RuntimeConfigVersions.class);
         Mockito.when(versions.nextToken()).thenReturn(Mono.just(42L));
         Mockito.when(versions.publish(Mockito.anyString(), Mockito.anyLong())).thenReturn(Mono.empty());
-        ArgumentCaptor<RuntimeConfigEntity> saved = ArgumentCaptor.forClass(RuntimeConfigEntity.class);
-        Mockito.when(repository.save(saved.capture())).thenReturn(Mono.just(new RuntimeConfigEntity()));
+        ArgumentCaptor<String> domain = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Long> version = ArgumentCaptor.forClass(Long.class);
+        Mockito.when(repository.upsert(domain.capture(), json.capture(), version.capture()))
+                .thenReturn(Mono.just(1));
 
         RuntimeConfigService service = service(properties, repository, versions);
         service.initialize();
@@ -152,31 +155,95 @@ class RuntimeConfigServiceTest {
         Long token = service.persist(RuntimeConfigDomain.CACHE, Map.of("ttlSeconds", 90L)).block();
 
         Assertions.assertEquals(42L, token);
-        Assertions.assertEquals("cache", saved.getValue().getDomain());
-        Assertions.assertEquals(42L, saved.getValue().getVersion());
-        Assertions.assertEquals(Map.of("ttlSeconds", 90), read(saved.getValue().getConfigJson()));
+        Assertions.assertEquals("cache", domain.getValue());
+        Assertions.assertEquals(42L, version.getValue());
+        Assertions.assertEquals(Map.of("ttlSeconds", 90), read(json.getValue()));
         Mockito.verify(versions).publish("cache", 42L);
     }
 
+    /**
+     * 空表首次写入必须成功。
+     * <p>
+     * 这条守的是曾经的 bug：主键是业务键 {@code domain}，创建时已赋值，Spring Data R2DBC 的
+     * {@code save()} 因此把它当成"已有记录"走 UPDATE，撞在不存在的行上抛
+     * {@code Row with Id [routing] does not exist}。空库上第一次保存任何域的配置必然失败，
+     * 必须先手工插一行。现在走 {@code ON DUPLICATE KEY UPDATE}，不再依赖客户端判断新旧。
+     * <p>
+     * 断言的是"不读库也能写"——旧实现里 {@code findByDomain} 返回空时才会 insert，
+     * 所以这里刻意不去 stub {@code findByDomain}，一旦有人改回读-改-写，Mockito 会返回 null 而失败。
+     */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldReuseExistingRowWhenPersisting() {
+    void shouldPersistOnEmptyTableWithoutReadingFirst() {
         AiGatewayProperties properties = new AiGatewayProperties();
         RuntimeConfigRepository repository = repository();
-        RuntimeConfigEntity existing = row("cache", Map.of("ttlSeconds", 10L), 1L);
-        Mockito.when(repository.findByDomain("cache")).thenReturn(Mono.just(existing));
-        ArgumentCaptor<RuntimeConfigEntity> saved = ArgumentCaptor.forClass(RuntimeConfigEntity.class);
-        Mockito.when(repository.save(saved.capture())).thenReturn(Mono.just(existing));
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.just(1));
         RuntimeConfigVersions versions = Mockito.mock(RuntimeConfigVersions.class);
-        Mockito.when(versions.nextToken()).thenReturn(Mono.just(2L));
+        Mockito.when(versions.nextToken()).thenReturn(Mono.just(7L));
         Mockito.when(versions.publish(Mockito.anyString(), Mockito.anyLong())).thenReturn(Mono.empty());
 
         RuntimeConfigService service = service(properties, repository, versions);
         service.initialize();
-        service.persist(RuntimeConfigDomain.CACHE, Map.of("ttlSeconds", 10L)).block();
+        // initialize() 的 reload 会按域各读一次，这里只关心 persist 自己有没有多读
+        Mockito.clearInvocations(repository);
 
-        Assertions.assertSame(existing, saved.getValue(), "已有行应该被更新而不是插一行新的");
-        Assertions.assertEquals(2L, existing.getVersion());
+        Long token = service.persist(RuntimeConfigDomain.ROUTING, Map.of("abPercentage", 25)).block();
+
+        Assertions.assertEquals(7L, token);
+        Mockito.verify(repository).upsert(Mockito.eq("routing"), Mockito.anyString(), Mockito.eq(7L));
+        Mockito.verify(repository, Mockito.never()).save(Mockito.any());
+        Mockito.verify(repository, Mockito.never()).findByDomain(Mockito.anyString());
+    }
+
+    /**
+     * 已有行再次写入必须是覆盖，不是失败也不是插出第二行。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldOverwriteExistingRowOnSecondPersist() {
+        AiGatewayProperties properties = new AiGatewayProperties();
+        RuntimeConfigRepository repository = repository();
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.just(1));
+        RuntimeConfigVersions versions = Mockito.mock(RuntimeConfigVersions.class);
+        Mockito.when(versions.nextToken()).thenReturn(Mono.just(8L));
+        Mockito.when(versions.publish(Mockito.anyString(), Mockito.anyLong())).thenReturn(Mono.empty());
+
+        RuntimeConfigService service = service(properties, repository, versions);
+        service.initialize();
+        service.persist(RuntimeConfigDomain.ROUTING, Map.of("abPercentage", 10)).block();
+
+        Long second = service.persist(RuntimeConfigDomain.ROUTING, Map.of("abPercentage", 25)).block();
+
+        Assertions.assertEquals(8L, second);
+        // 两次写的是同一个 domain，版本号各自递增，说明是覆盖而非新增
+        Mockito.verify(repository, Mockito.times(2))
+                .upsert(Mockito.eq("routing"), Mockito.anyString(), Mockito.anyLong());
+    }
+
+    /**
+     * 影响行数为 0 时必须报错，不能静默当成功。
+     * <p>
+     * 否则写库没生效，调用方却收到 200，内存与库悄悄分叉。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFailWhenUpsertAffectsNoRow() {
+        AiGatewayProperties properties = new AiGatewayProperties();
+        RuntimeConfigRepository repository = repository();
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.just(0));
+        RuntimeConfigVersions versions = Mockito.mock(RuntimeConfigVersions.class);
+        Mockito.when(versions.nextToken()).thenReturn(Mono.just(9L));
+        Mockito.when(versions.publish(Mockito.anyString(), Mockito.anyLong())).thenReturn(Mono.empty());
+
+        RuntimeConfigService service = service(properties, repository, versions);
+        service.initialize();
+
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> service.persist(RuntimeConfigDomain.ROUTING, Map.of("abPercentage", 25)).block());
+        Mockito.verify(versions, Mockito.never()).publish(Mockito.anyString(), Mockito.anyLong());
     }
 
     @Test

@@ -86,6 +86,45 @@ class ProductionSecurityPropertiesValidatorTest {
                 "admin", new AiGatewaySecurityProperties.UserCredential(ENCODER.encode("admin-strong-pass"), "admin"),
                 "viewer", new AiGatewaySecurityProperties.UserCredential(ENCODER.encode("viewer-strong-pass"), "viewer")
         ));
+        // prod 的三项安全开关（A17）：application-prod.yml 里就是这些值
+        properties.getSecurity().getSsrf().setAllowPrivateAddresses(false);
+        properties.getTenant().getPersistence().setEnabled(true);
         return properties;
+    }
+
+    @Test
+    void shouldFailWhenSecurityDisabledInProd() {
+        AiGatewayProperties properties = buildValidProperties();
+        properties.getSecurity().setEnabled(false);
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class,
+                () -> new ProductionSecurityPropertiesValidator(properties, ENCODER).validate());
+        Assertions.assertTrue(ex.getMessage().contains("security.enabled"));
+    }
+
+    @Test
+    void shouldFailWhenPrivateAddressesAllowedInProd() {
+        AiGatewayProperties properties = buildValidProperties();
+        properties.getSecurity().getSsrf().setAllowPrivateAddresses(true);
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class,
+                () -> new ProductionSecurityPropertiesValidator(properties, ENCODER).validate());
+        Assertions.assertTrue(ex.getMessage().contains("ssrf"));
+    }
+
+    @Test
+    void shouldFailWhenTenantPersistenceDisabledInProd() {
+        AiGatewayProperties properties = buildValidProperties();
+        properties.getTenant().getPersistence().setEnabled(false);
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class,
+                () -> new ProductionSecurityPropertiesValidator(properties, ENCODER).validate());
+        Assertions.assertTrue(ex.getMessage().contains("tenant.persistence.enabled"));
+    }
+
+    @Test
+    void shouldOnlyRegisterInProdProfile() {
+        org.springframework.context.annotation.Profile profile =
+                ProductionSecurityPropertiesValidator.class.getAnnotation(
+                        org.springframework.context.annotation.Profile.class);
+        Assertions.assertNotNull(profile, "校验器必须限定 prod profile，否则本地开发会因占位密钥无法启动");
+        Assertions.assertArrayEquals(new String[]{"prod"}, profile.value());
     }
 }

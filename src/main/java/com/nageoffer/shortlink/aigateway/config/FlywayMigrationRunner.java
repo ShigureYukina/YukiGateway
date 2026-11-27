@@ -42,6 +42,13 @@ public class FlywayMigrationRunner implements ApplicationListener<ApplicationEnv
 
     private static final String PERSISTENCE_ENABLED = "short-link.ai-gateway.tenant.persistence.enabled";
 
+    /**
+     * 迁移失败时是否放行启动。默认放行——见
+     * {@link AiGatewayTenantProperties.Persistence#isContinueOnMigrationError()}。
+     */
+    private static final String CONTINUE_ON_ERROR =
+            "short-link.ai-gateway.tenant.persistence.continue-on-migration-error";
+
     @Override
     public void onApplicationEvent(ApplicationEnvironmentPreparedEvent event) {
         Environment environment = event.getEnvironment();
@@ -52,16 +59,32 @@ public class FlywayMigrationRunner implements ApplicationListener<ApplicationEnv
         String username = environment.getProperty("spring.r2dbc.username", "root");
         String password = environment.getProperty("spring.r2dbc.password", "");
         String jdbcUrl = toJdbcUrl(r2dbcUrl);
+        boolean continueOnError = Boolean.parseBoolean(environment.getProperty(CONTINUE_ON_ERROR, "true"));
         log.info("flyway migrating schema: {}", jdbcUrl);
-        Flyway.configure()
-                .dataSource(jdbcUrl, username, password)
-                // 空库正常从 V1 建起；非空且无版本表的老库标记为「已在 V1」，从 V2 接着跑。
-                // 版本号写成字符串 "1" —— 写成数字会被当成 "1.0"，与 V1 对不上。
-                .baselineOnMigrate(true)
-                .baselineVersion("1")
-                .locations("classpath:db/migration")
-                .load()
-                .migrate();
+        try {
+            Flyway.configure()
+                    .dataSource(jdbcUrl, username, password)
+                    // 空库正常从 V1 建起；非空且无版本表的老库标记为「已在 V1」，从 V2 接着跑。
+                    // 版本号写成字符串 "1" —— 写成数字会被当成 "1.0"，与 V1 对不上。
+                    .baselineOnMigrate(true)
+                    .baselineVersion("1")
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+        } catch (RuntimeException ex) {
+            if (!continueOnError) {
+                throw ex;
+            }
+            // 放行启动：数据面核心只依赖 yml 兜底配置，库连不上不该把整个网关拖死。
+            // 后续快照加载会走 TenantConfigQueryService 的 onErrorResume 分支，
+            // 打 warn、清空快照、按 yml 服务，且该路径已有测试覆盖。
+            // 这里必须把原因打全：静默降级会让「配置没生效」变成一个查不到的谜。
+            log.error("flyway migration failed, starting anyway with yml fallback configuration. "
+                    + "Tenant config from database will be unavailable until the next successful startup. "
+                    + "Set {}=false to fail fast instead. Cause: {}",
+                    CONTINUE_ON_ERROR, ex.toString());
+            log.debug("flyway migration failure detail", ex);
+        }
     }
 
     /**

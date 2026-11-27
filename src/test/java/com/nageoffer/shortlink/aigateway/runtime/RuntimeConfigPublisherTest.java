@@ -51,8 +51,9 @@ class RuntimeConfigPublisherTest {
         properties.getCache().setEnabled(true);
         properties.getCache().setTtl(Duration.ofSeconds(75));
         RuntimeConfigRepository repository = repository();
-        ArgumentCaptor<RuntimeConfigEntity> saved = ArgumentCaptor.forClass(RuntimeConfigEntity.class);
-        Mockito.when(repository.save(saved.capture())).thenReturn(Mono.just(new RuntimeConfigEntity()));
+        ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        Mockito.when(repository.upsert(Mockito.anyString(), json.capture(), Mockito.anyLong()))
+                .thenReturn(Mono.just(1));
         RuntimeConfigVersions versions = versions(3L);
 
         RuntimeConfigPublisher publisher = publisher(properties, repository, versions);
@@ -64,7 +65,7 @@ class RuntimeConfigPublisherTest {
         Assertions.assertEquals(Boolean.TRUE, response.get("persisted"));
         Assertions.assertEquals(3L, response.get("version"));
 
-        Map<String, Object> persisted = read(saved.getValue().getConfigJson());
+        Map<String, Object> persisted = read(json.getValue());
         Assertions.assertEquals(true, persisted.get("enabled"));
         Assertions.assertEquals(75, persisted.get("ttlSeconds"), "Duration 必须落成秒数，否则单测里的 ObjectMapper 解不开");
         Mockito.verify(versions).publish("cache", 3L);
@@ -74,7 +75,8 @@ class RuntimeConfigPublisherTest {
     void shouldRollBackToLastSuccessfulValueWhenPersistFails() {
         AiGatewayProperties properties = new AiGatewayProperties();
         RuntimeConfigRepository repository = repository();
-        Mockito.when(repository.save(Mockito.any())).thenReturn(Mono.just(new RuntimeConfigEntity()));
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.just(1));
         RuntimeConfigVersions versions = versions(1L);
         RuntimeConfigPublisher publisher = publisher(properties, repository, versions);
 
@@ -85,7 +87,8 @@ class RuntimeConfigPublisherTest {
                 publisher.save(RuntimeConfigDomain.CACHE, Map.of("enabled", true)).block().get("persisted"));
 
         // 第二次写入：库开始报错，且这次改的是另一个字段
-        Mockito.when(repository.save(Mockito.any())).thenReturn(Mono.error(new IllegalStateException("database down")));
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.error(new IllegalStateException("database down")));
         properties.getCache().setTtl(Duration.ofSeconds(999));
 
         AiGatewayClientException ex = Assertions.assertThrows(AiGatewayClientException.class,
@@ -102,7 +105,8 @@ class RuntimeConfigPublisherTest {
         AiGatewayProperties properties = new AiGatewayProperties();
         properties.getCache().setEnabled(false);
         RuntimeConfigRepository repository = repository();
-        Mockito.when(repository.save(Mockito.any())).thenReturn(Mono.error(new IllegalStateException("database down")));
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.error(new IllegalStateException("database down")));
         RuntimeConfigPublisher publisher = publisher(properties, repository, versions(1L));
 
         properties.getCache().setEnabled(true);
@@ -123,7 +127,8 @@ class RuntimeConfigPublisherTest {
         row.setConfigJson("{\"enabled\":true}");
         row.setVersion(2L);
         Mockito.when(repository.findByDomain("cache")).thenReturn(Mono.just(row));
-        Mockito.when(repository.save(Mockito.any())).thenReturn(Mono.just(row));
+        Mockito.when(repository.upsert(Mockito.anyString(), Mockito.anyString(), Mockito.anyLong()))
+                .thenReturn(Mono.just(1));
         Mockito.when(repository.deleteById("cache")).thenReturn(Mono.empty());
         RuntimeConfigPublisher publisher = publisher(properties, repository, versions(9L));
 

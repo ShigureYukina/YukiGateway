@@ -156,8 +156,15 @@ public class RuntimeConfigService {
         }
         String json = writeJson(domain, snapshot);
         return runtimeConfigVersions.nextToken()
-                .flatMap(token -> findOrNew(repository, domain, json, token)
-                        .then(runtimeConfigVersions.publish(domain.key(), token))
+                .flatMap(token -> repository.upsert(domain.key(), json, token)
+                        .flatMap(affected -> affected == null || affected == 0
+                                // 0 行受影响意味着既没插入也没更新，静默放过会让调用方以为存住了
+                                ? Mono.error(new IllegalStateException(
+                                        "runtime config upsert affected no row: domain=" + domain.key()))
+                                : Mono.just(affected))
+                        // 用 defer 包住：publish 的实参在链组装时就会求值，
+                        // 直接写 .then(publish(...)) 会在 upsert 失败时照样通知其他实例去重载
+                        .then(Mono.defer(() -> runtimeConfigVersions.publish(domain.key(), token)))
                         .thenReturn(token))
                 .doOnSuccess(token -> {
                     fromDatabase.add(domain);
@@ -234,25 +241,6 @@ public class RuntimeConfigService {
                 .map(entity -> entity.getVersion() == null ? 0L : entity.getVersion())
                 .defaultIfEmpty(0L)
                 .onErrorReturn(0L);
-    }
-
-    private Mono<RuntimeConfigEntity> findOrNew(RuntimeConfigRepository repository,
-                                                RuntimeConfigDomain domain,
-                                                String json,
-                                                long token) {
-        return repository.findByDomain(domain.key())
-                .flatMap(existing -> {
-                    existing.setConfigJson(json);
-                    existing.setVersion(token);
-                    return repository.save(existing);
-                })
-                .switchIfEmpty(Mono.defer(() -> {
-                    RuntimeConfigEntity created = new RuntimeConfigEntity();
-                    created.setDomain(domain.key());
-                    created.setConfigJson(json);
-                    created.setVersion(token);
-                    return repository.save(created);
-                }));
     }
 
     private void applySnapshot(RuntimeConfigDomain domain, String json) {

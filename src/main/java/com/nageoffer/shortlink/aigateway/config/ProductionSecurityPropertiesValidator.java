@@ -32,6 +32,29 @@ public class ProductionSecurityPropertiesValidator {
         validateMasterKey();
         validateUserPassword("admin");
         validateUserPassword("viewer");
+        validateSecuritySwitches();
+    }
+
+    /**
+     * prod 下三个"关掉就等于裸奔"的开关必须处于安全值。
+     * <p>
+     * 这三项此前漏检（审计 A17）：security.enabled=false 让管理面全部匿名；
+     * ssrf.allow-private-addresses=true 打开内网跳板；tenant.persistence.enabled=false
+     * 会让租户配置只存在内存、重启即失且热点配置无法跨实例同步。
+     * 相对地，tenant.enabled=false 由 {@link ConfigSecurityStartupValidator} 独立拒绝启动。
+     */
+    private void validateSecuritySwitches() {
+        if (!properties.getSecurity().isEnabled()) {
+            throw new IllegalStateException("prod 环境不允许关闭安全鉴权（security.enabled=false 会让管理端点匿名可达）");
+        }
+        if (properties.getSecurity().getSsrf().isAllowPrivateAddresses()) {
+            throw new IllegalStateException("prod 环境不允许放行私网/回环地址（security.ssrf.allow-private-addresses=true），"
+                    + "内网自建上游需显式设置 AI_GATEWAY_SSRF_ALLOW_PRIVATE=true 并自行承担风险");
+        }
+        if (!properties.getTenant().getPersistence().isEnabled()) {
+            throw new IllegalStateException("prod 环境要求开启租户配置持久化（tenant.persistence.enabled=true），"
+                    + "否则租户配置只在内存、重启即失且无法跨实例同步");
+        }
     }
 
     /**
