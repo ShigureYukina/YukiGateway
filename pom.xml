@@ -311,13 +311,6 @@
                 <configuration>
                     <forkCount>2</forkCount>
                     <reuseForks>true</reuseForks>
-                    <!-- docker-java 3.4.2 默认把 API 版本协商到 1.32，Docker Desktop 29
-                         已拒绝低版本（/v1.32/info 返回 400），Testcontainers 会判为"没有 Docker"
-                         并把 @Testcontainers 类静默全部跳过 —— 看着构建通过，实际一条没跑。
-                         显式钉到 1.40（Docker 29 声明的最低版本），本机与 CI 都实测可连。 -->
-                    <systemPropertyVariables>
-                        <api.version>1.40</api.version>
-                    </systemPropertyVariables>
                 </configuration>
             </plugin>
 
