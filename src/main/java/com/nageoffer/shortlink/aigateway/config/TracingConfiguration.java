@@ -1,6 +1,6 @@
 package com.nageoffer.shortlink.aigateway.config;
 
-import io.micrometer.tracing.Tracer;
+import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration;
 public class TracingConfiguration {
 
     @Bean
-    public AiGatewayTracer aiGatewayTracer(Tracer tracer, AiGatewayProperties properties) {
-        return new AiGatewayTracer(tracer, properties);
+    public AiGatewayTracer aiGatewayTracer(AiGatewayProperties properties) {
+        return new AiGatewayTracer(properties);
     }
 }

@@ -1,158 +1,89 @@
 package com.nageoffer.shortlink.aigateway.config;
 
-import io.micrometer.tracing.Span;
-import io.micrometer.tracing.Tracer;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
-import static org.mockito.Mockito.anyString;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
+/**
+ * 链路追踪辅助类的行为契约。
+ * <p>
+ * 这里刻意不依赖 Micrometer 的 Tracer / Span：网关自身不导出 span
+ * （没有接任何 OTLP collector），追踪能力退回成「进程内的一层轻量记账」。
+ * 保留这层是为了让调用方（AiGatewayService）不必知道追踪是否真的在跑，
+ * 也为了将来接回 exporter 时只改这一个类的内部实现。
+ */
 class AiGatewayTracerTest {
 
-    private Tracer tracer;
-    private AiGatewayProperties properties;
-    private AiGatewayTracer aiGatewayTracer;
-
-    @BeforeEach
-    void setUp() {
-        tracer = mock(Tracer.class);
-        properties = new AiGatewayProperties();
-        aiGatewayTracer = new AiGatewayTracer(tracer, properties);
-    }
+    private AiGatewayProperties properties = new AiGatewayProperties();
 
     @Test
-    void shouldReturnNullWhenTracingDisabled() {
+    void shouldReturnNoSpanWhenTracingDisabled() {
         properties.getObservability().setTracingEnabled(false);
+        AiGatewayTracer tracer = new AiGatewayTracer(properties);
 
-        Span result = aiGatewayTracer.startSpan("test-span");
-
-        Assertions.assertNull(result);
-        Mockito.verifyNoInteractions(tracer);
+        Assertions.assertNull(tracer.startSpan("test-span"));
     }
 
     @Test
-    void shouldCreateAndStartSpanWhenTracingEnabled() {
+    void shouldReturnSpanWhenTracingEnabled() {
         properties.getObservability().setTracingEnabled(true);
-        Span span = mock(Span.class);
-        when(span.name(anyString())).thenReturn(span);
-        when(span.start()).thenReturn(span);
-        doReturn(span).when(tracer).nextSpan();
+        AiGatewayTracer tracer = new AiGatewayTracer(properties);
 
-        Span result = aiGatewayTracer.startSpan("test-span");
+        AiGatewayTracer.Span span = tracer.startSpan("test-span");
 
-        Assertions.assertNotNull(result);
-        verify(tracer).nextSpan();
-        verify(span).name("test-span");
-        verify(span).start();
+        Assertions.assertNotNull(span);
+        Assertions.assertEquals("test-span", span.name());
     }
 
     @Test
-    void shouldTagSpanWhenSpanNotNull() {
-        Span span = mock(Span.class);
-
-        aiGatewayTracer.tag(span, "request.id", "req-123");
-
-        verify(span).tag("request.id", "req-123");
-    }
-
-    @Test
-    void shouldNotTagWhenSpanNull() {
-        aiGatewayTracer.tag(null, "request.id", "req-123");
-    }
-
-    @Test
-    void shouldNotTagWhenValueNull() {
-        Span span = mock(Span.class);
-
-        aiGatewayTracer.tag(span, "request.id", null);
-
-        verify(span, never()).tag(Mockito.anyString(), Mockito.anyString());
-    }
-
-    @Test
-    void shouldEndSpanWithError() {
-        Span span = mock(Span.class);
-        RuntimeException error = new RuntimeException("test error");
-
-        aiGatewayTracer.endWithError(span, error);
-
-        verify(span).error(error);
-        verify(span).end();
-    }
-
-    @Test
-    void shouldNotEndWithErrorWhenSpanNull() {
-        aiGatewayTracer.endWithError(null, new RuntimeException("error"));
-    }
-
-    @Test
-    void shouldEndSpanNormally() {
-        Span span = mock(Span.class);
-
-        aiGatewayTracer.end(span);
-
-        verify(span).end();
-    }
-
-    @Test
-    void shouldNotEndWhenSpanNull() {
-        aiGatewayTracer.end(null);
-    }
-
-    @Test
-    void shouldHandleMultipleTagsOnSameSpan() {
-        Span span = mock(Span.class);
-
-        aiGatewayTracer.tag(span, "provider", "openai");
-        aiGatewayTracer.tag(span, "model", "gpt-4o");
-        aiGatewayTracer.tag(span, "tenant.id", "tenant-1");
-
-        verify(span).tag("provider", "openai");
-        verify(span).tag("model", "gpt-4o");
-        verify(span).tag("tenant.id", "tenant-1");
-    }
-
-    @Test
-    void shouldSupportFullSpanLifecycle() {
+    void shouldTolerateNullsEverywhere() {
         properties.getObservability().setTracingEnabled(true);
-        Span span = mock(Span.class);
-        when(span.name(anyString())).thenReturn(span);
-        when(span.start()).thenReturn(span);
-        doReturn(span).when(tracer).nextSpan();
+        AiGatewayTracer tracer = new AiGatewayTracer(properties);
 
-        Span created = aiGatewayTracer.startSpan("chat.completion");
-        Assertions.assertNotNull(created);
+        // 调用方会在各种分支里无条件调用这几个方法，包括 span 为 null 的情况
+        Assertions.assertDoesNotThrow(() -> tracer.tag(null, "k", "v"));
+        Assertions.assertDoesNotThrow(() -> tracer.end(null));
+        Assertions.assertDoesNotThrow(() -> tracer.endWithError(null, new RuntimeException("x")));
 
-        aiGatewayTracer.tag(created, "provider", "openai");
-        aiGatewayTracer.tag(created, "model", "gpt-4o");
-        aiGatewayTracer.end(created);
-
-        verify(span).tag("provider", "openai");
-        verify(span).tag("model", "gpt-4o");
-        verify(span).end();
+        AiGatewayTracer.Span span = tracer.startSpan("s");
+        Assertions.assertDoesNotThrow(() -> tracer.tag(span, "k", null));
     }
 
     @Test
-    void shouldSupportFullSpanLifecycleWithError() {
+    void shouldRecordTagsOnSpan() {
         properties.getObservability().setTracingEnabled(true);
-        Span span = mock(Span.class);
-        when(span.name(anyString())).thenReturn(span);
-        when(span.start()).thenReturn(span);
-        doReturn(span).when(tracer).nextSpan();
+        AiGatewayTracer tracer = new AiGatewayTracer(properties);
 
-        Span created = aiGatewayTracer.startSpan("chat.completion");
-        aiGatewayTracer.tag(created, "error.type", "upstream_timeout");
-        aiGatewayTracer.endWithError(created, new RuntimeException("timeout"));
+        AiGatewayTracer.Span span = tracer.startSpan("chat");
+        tracer.tag(span, "provider", "openai");
+        tracer.tag(span, "model", "gpt-4o");
 
-        verify(span).tag("error.type", "upstream_timeout");
-        verify(span).error(Mockito.any(RuntimeException.class));
-        verify(span).end();
+        // tag 只为排障留痕，读回来确认没有丢
+        Assertions.assertEquals("openai", span.tags().get("provider"));
+        Assertions.assertEquals("gpt-4o", span.tags().get("model"));
+    }
+
+    @Test
+    void shouldMarkErrorAndEnd() {
+        properties.getObservability().setTracingEnabled(true);
+        AiGatewayTracer tracer = new AiGatewayTracer(properties);
+        RuntimeException boom = new RuntimeException("timeout");
+
+        AiGatewayTracer.Span span = tracer.startSpan("chat");
+        tracer.endWithError(span, boom);
+
+        Assertions.assertTrue(span.isEnded());
+        Assertions.assertSame(boom, span.error());
+    }
+
+    @Test
+    void shouldEndNormally() {
+        properties.getObservability().setTracingEnabled(true);
+        AiGatewayTracer tracer = new AiGatewayTracer(properties);
+
+        AiGatewayTracer.Span span = tracer.startSpan("chat");
+        tracer.end(span);
+
+        Assertions.assertTrue(span.isEnded());
+        Assertions.assertNull(span.error());
     }
 }

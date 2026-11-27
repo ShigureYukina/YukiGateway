@@ -11,24 +11,6 @@ services:
       timeout: 3s
       retries: 20
 
-  nacos:
-    image: ${IMAGE_PREFIX:-}nacos/nacos-server:v2.3.2
-    container_name: ai-gateway-nacos
-    ports:
-      - "8848:8848"    # HTTP 控制台 / OpenAPI（2.x 客户端 gRPC 端口 = 8848+1000，必须一起暴露）
-      - "9848:9848"
-      - "9849:9849"
-    environment:
-      MODE: standalone
-      NACOS_AUTH_ENABLE: "false"
-      TZ: Asia/Shanghai
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fs http://localhost:8848/nacos/v1/console/health/readiness || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-
   # 应用容器：多阶段构建（Maven → layertools 分层 → JRE），见 Dockerfile
   # 必需密钥走 .env（AI_GATEWAY_DB_PASSWORD 缺失时 compose 直接报错）
   app:
@@ -44,14 +26,11 @@ services:
       REDIS_HOST: redis
       AI_GATEWAY_R2DBC_URL: r2dbc:pool:mysql://mysql:3306/ai_gateway
       AI_GATEWAY_DB_PASSWORD: ${AI_GATEWAY_DB_PASSWORD:?请在 .env 中配置 AI_GATEWAY_DB_PASSWORD}
-      NACOS_SERVER_ADDR: nacos:8848
       TZ: Asia/Shanghai
     depends_on:
       redis:
         condition: service_healthy
       mysql:
-        condition: service_healthy
-      nacos:
         condition: service_healthy
 
   mysql:

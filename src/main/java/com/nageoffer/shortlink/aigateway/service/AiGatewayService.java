@@ -2,6 +2,7 @@ package com.nageoffer.shortlink.aigateway.service;
 
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer;
+import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer.Span;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorMapper;
 import com.nageoffer.shortlink.aigateway.governance.AiCacheControlService;
@@ -22,7 +23,6 @@ import com.nageoffer.shortlink.aigateway.observability.RequestTracePublisher;
 import com.nageoffer.shortlink.aigateway.routing.AiRoutingResult;
 import com.nageoffer.shortlink.aigateway.routing.RoutingPlanResolver;
 import com.nageoffer.shortlink.aigateway.tenant.TenantContext;
-import io.micrometer.tracing.Span;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;

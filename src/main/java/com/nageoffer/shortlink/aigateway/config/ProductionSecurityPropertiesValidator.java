@@ -32,7 +32,6 @@ public class ProductionSecurityPropertiesValidator {
         validateMasterKey();
         validateUserPassword("admin");
         validateUserPassword("viewer");
-        validateNacosAddress();
     }
 
     /**
@@ -74,16 +73,6 @@ public class ProductionSecurityPropertiesValidator {
             if (passwordEncoderSupport.matches(password, weak)) {
                 throw new IllegalStateException("prod 环境要求为用户 " + username + " 更换默认密码");
             }
-        }
-    }
-
-    private void validateNacosAddress() {
-        String nacosAddr = System.getProperty("spring.cloud.nacos.discovery.server-addr");
-        if (!StringUtils.hasText(nacosAddr)) {
-            nacosAddr = System.getenv("NACOS_SERVER_ADDR");
-        }
-        if (!StringUtils.hasText(nacosAddr)) {
-            throw new IllegalStateException("prod 环境要求设置 NACOS_SERVER_ADDR");
         }
     }
 }

@@ -363,14 +363,12 @@ public class AiGatewayProperties {
         private boolean quotaEventMetricsEnabled = true;
 
         /**
-         * 是否启用分布式追踪。
+         * 是否启用链路留痕。
+         * <p>
+         * 默认关闭：span 只做进程内记账，没有任何导出端，开着等于每个请求白分配一个 map。
+         * 真接了导出端再打开。
          */
-        private boolean tracingEnabled = true;
-
-        /**
-         * 追踪采样率 0.0-1.0。
-         */
-        private Double tracingSamplingRate = 1.0D;
+        private boolean tracingEnabled = false;
 
         /**
          * 是否开启实时请求链路事件（SSE 看板）。

@@ -6,6 +6,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 
+/**
+ * prod 启动期配置校验。
+ * <p>
+ * 这些用例只关心「该拦的拦住、该放的放行」。
+ */
 class ProductionSecurityPropertiesValidatorTest {
 
     private static final PasswordEncoderSupport ENCODER = new PasswordEncoderSupport();
@@ -15,13 +20,7 @@ class ProductionSecurityPropertiesValidatorTest {
         AiGatewayProperties properties = buildValidProperties();
         ProductionSecurityPropertiesValidator validator = new ProductionSecurityPropertiesValidator(properties, ENCODER);
 
-        String original = System.getProperty("spring.cloud.nacos.discovery.server-addr");
-        try {
-            System.setProperty("spring.cloud.nacos.discovery.server-addr", "127.0.0.1:8848");
-            Assertions.assertDoesNotThrow(validator::validate);
-        } finally {
-            restoreProperty("spring.cloud.nacos.discovery.server-addr", original);
-        }
+        Assertions.assertDoesNotThrow(validator::validate);
     }
 
     @Test
@@ -30,30 +29,18 @@ class ProductionSecurityPropertiesValidatorTest {
         properties.getSecurity().setJwtSecret("replace-with-at-least-32-char-secret-key");
         ProductionSecurityPropertiesValidator validator = new ProductionSecurityPropertiesValidator(properties, ENCODER);
 
-        String original = System.getProperty("spring.cloud.nacos.discovery.server-addr");
-        try {
-            System.setProperty("spring.cloud.nacos.discovery.server-addr", "127.0.0.1:8848");
-            IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class, validator::validate);
-            Assertions.assertTrue(ex.getMessage().contains("AI_GATEWAY_JWT_SECRET"));
-        } finally {
-            restoreProperty("spring.cloud.nacos.discovery.server-addr", original);
-        }
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        Assertions.assertTrue(ex.getMessage().contains("AI_GATEWAY_JWT_SECRET"));
     }
 
     @Test
-    void shouldFailWhenDefaultPasswordOrMissingNacos() {
+    void shouldFailWhenDefaultPasswordIsUsed() {
         AiGatewayProperties properties = buildValidProperties();
         properties.getSecurity().getUsers().get("viewer").setPassword(ENCODER.encode("viewer123456"));
         ProductionSecurityPropertiesValidator validator = new ProductionSecurityPropertiesValidator(properties, ENCODER);
 
-        String original = System.getProperty("spring.cloud.nacos.discovery.server-addr");
-        try {
-            System.clearProperty("spring.cloud.nacos.discovery.server-addr");
-            IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class, validator::validate);
-            Assertions.assertTrue(ex.getMessage().contains("viewer") || ex.getMessage().contains("NACOS_SERVER_ADDR"));
-        } finally {
-            restoreProperty("spring.cloud.nacos.discovery.server-addr", original);
-        }
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        Assertions.assertTrue(ex.getMessage().contains("viewer"));
     }
 
     @Test
@@ -63,14 +50,8 @@ class ProductionSecurityPropertiesValidatorTest {
                 .setPassword("a-very-strong-but-plaintext-pass");
         ProductionSecurityPropertiesValidator validator = new ProductionSecurityPropertiesValidator(properties, ENCODER);
 
-        String original = System.getProperty("spring.cloud.nacos.discovery.server-addr");
-        try {
-            System.setProperty("spring.cloud.nacos.discovery.server-addr", "127.0.0.1:8848");
-            IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class, validator::validate);
-            Assertions.assertTrue(ex.getMessage().contains("{bcrypt}"));
-        } finally {
-            restoreProperty("spring.cloud.nacos.discovery.server-addr", original);
-        }
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        Assertions.assertTrue(ex.getMessage().contains("{bcrypt}"));
     }
 
     @Test
@@ -106,13 +87,5 @@ class ProductionSecurityPropertiesValidatorTest {
                 "viewer", new AiGatewaySecurityProperties.UserCredential(ENCODER.encode("viewer-strong-pass"), "viewer")
         ));
         return properties;
-    }
-
-    private void restoreProperty(String key, String value) {
-        if (value == null) {
-            System.clearProperty(key);
-        } else {
-            System.setProperty(key, value);
-        }
     }
 }

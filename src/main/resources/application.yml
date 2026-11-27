@@ -30,10 +30,6 @@ spring:
   # 内容不会比上游返回的少，入站比出站还小是说不通的。
   codec:
     max-in-memory-size: ${AI_GATEWAY_MAX_REQUEST_BYTES:16MB}
-  config:
-    # Nacos 配置中心（可选）：optional: 前缀保证 Nacos 不可达时只告警、照常启动；
-    # Nacos 上同名键会覆盖本文件的值（Nacos > yml），更高的 DB/环境变量优先级见 runtime 包
-    import: optional:nacos:${NACOS_CONFIG_DATAID:short-link-ai-gateway.yml}
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -45,20 +41,6 @@ spring:
     url: ${AI_GATEWAY_R2DBC_URL:r2dbc:pool:mysql://127.0.0.1:3306/ai_gateway}
     username: ${AI_GATEWAY_DB_USERNAME:root}
     password: ${AI_GATEWAY_DB_PASSWORD:root}
-  cloud:
-    service-registry:
-      auto-registration:
-        enabled: true
-    nacos:
-      config:
-        enabled: ${NACOS_CONFIG_ENABLED:true}
-        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
-        group: ${NACOS_CONFIG_GROUP:DEFAULT_GROUP}
-        namespace: ${NACOS_CONFIG_NAMESPACE:}
-      discovery:
-        enabled: ${NACOS_DISCOVERY_ENABLED:true}
-        register-enabled: ${NACOS_REGISTER_ENABLED:true}
-        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
 
 springdoc:
   api-docs:
@@ -67,11 +49,6 @@ springdoc:
     path: /swagger-ui.html
     operations-sorter: alpha
     tags-sorter: alpha
-
-knife4j:
-  enable: true
-  setting:
-    language: zh_cn
 
 management:
   endpoints:
@@ -108,12 +85,6 @@ management:
       # 那类指标要在代码里调 Timer#publishPercentileHistogram。
       percentiles-histogram:
         http.server.requests: true
-  tracing:
-    sampling:
-      probability: ${OTEL_SAMPLING_RATE:1.0}
-  otlp:
-    tracing:
-      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
 
 resilience4j:
   # 上游为 LLM，首包/整段响应普遍超过 Spring Cloud CircuitBreaker 默认的 1s TimeLimiter，

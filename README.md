@@ -56,7 +56,6 @@
 | 语义缓存 | Trigram Jaccard 相似度匹配 + 精确 Hash 命中，可配置阈值 |
 | 安全拦截 | 输入输出安全策略、Prompt Injection 检测、PII 脱敏 |
 | 插件化扩展 | 请求前 / 响应后插件链机制 |
-| 分布式追踪 | Micrometer Tracing + OpenTelemetry，全链路 Span 标记 |
 | 运行可观测 | Prometheus 指标、P95 延迟、Provider 健康评分 |
 
 ---
@@ -66,9 +65,8 @@
 - **Language**: Java 17
 - **Framework**: Spring Boot 3.3.2, Spring WebFlux + WebClient（网关为自研转发层，未使用 Spring Cloud Gateway 路由）
 - **Data & Cache**: Redis, R2DBC(MySQL，可选)
-- **注册与配置中心**: Nacos（服务发现 + Config 动态配置，支持启动导入与运行期整体重绑）
-- **Observability**: Micrometer, Prometheus, OpenTelemetry Tracing
-- **Test**: JUnit 5, Reactor Test, Testcontainers（Redis 集成测试）, Nacos Config 导入集成测试（CI）
+- **Observability**: Micrometer, Prometheus
+- **Test**: JUnit 5, Reactor Test, Testcontainers（Redis 集成测试）
 - **Build**: Maven, Docker（多阶段镜像）
 
 ---
@@ -102,7 +100,7 @@ flowchart LR
 ```bash
 cp .env.example .env                # 一键全栈前必做：AI_GATEWAY_DB_PASSWORD 缺失时 compose 直接报错
 docker compose up -d redis          # 只起依赖，应用跑在宿主机/IDE
-docker compose up -d                # 一键全栈：redis + mysql + nacos + 应用镜像（Dockerfile 多阶段构建）
+docker compose up -d                # 一键全栈：redis + mysql + 应用镜像（Dockerfile 多阶段构建）
                                     # 外加 prometheus(:9090) + grafana(:3000, admin/admin 仅本地）
 ```
 
@@ -112,7 +110,7 @@ docker compose up -d                # 一键全栈：redis + mysql + nacos + 应
 mvn spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-默认端口：`8010`。local profile 关掉了 Nacos 注册与配置中心，避免后台客户端反复重连刷日志。
+默认端口：`8010`。
 
 控制台地址：<http://127.0.0.1:8010/gateway-console/index.html>（默认 `admin` / `admin123456`，仅本地用；
 根路径 `/` 不提供服务）。
@@ -123,7 +121,6 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local
 |---|---|
 | Redis | 应用能启动、数据面能跑；配额 / 缓存 / 指标聚合启用后调用即失败 |
 | MySQL | 应用能启动；`tenant.persistence.enabled=false`（默认）时完全不连，也不参与健康判定 |
-| Nacos | local profile 已关闭；其他 profile 用 `optional:` 导入，连不上只告警 |
 
 健康端点：`/actuator/health` 是总状态，`/actuator/health/liveness` 只判进程存活，
 `/actuator/health/readiness` 含 Redis。**探针请用后两个分组**，不要拿总状态做存活判定——
@@ -205,7 +202,6 @@ AI_GATEWAY_JWT_SECRET=***
 AI_GATEWAY_ADMIN_PASSWORD=***            # 必须是 {bcrypt} 哈希，prod 拒绝明文（生成方式见下）
 AI_GATEWAY_VIEWER_PASSWORD=***
 AI_GATEWAY_MASTER_KEY=***                # Base64 的 32 字节；缺失会导致启动失败
-NACOS_SERVER_ADDR=***
 ```
 
 启动时会对上述缺失项直接报错，不会静默降级。
@@ -322,8 +318,6 @@ curl -X POST "http://127.0.0.1:8010/v1/security/login" \
 - `AI_GATEWAY_ADMIN_PASSWORD`
 - `AI_GATEWAY_VIEWER_PASSWORD`
 - `REDIS_HOST` / `REDIS_PORT`
-- `NACOS_SERVER_ADDR`
-- `NACOS_CONFIG_ENABLED` / `NACOS_CONFIG_DATAID` / `NACOS_CONFIG_GROUP` / `NACOS_CONFIG_NAMESPACE`（配置中心开关与导入位置，默认 `short-link-ai-gateway.yml` + `DEFAULT_GROUP`）
 - `AI_GATEWAY_R2DBC_URL`
 - `AI_GATEWAY_DB_USERNAME`
 - `AI_GATEWAY_DB_PASSWORD`
@@ -400,9 +394,6 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -w /app <maven-ima
 - **错误体**：OpenAI 兼容 `{"error":{"message","type","code","param"}}`，官方 SDK 可直接分类与重试
 - **非 OpenAI 协议上游**：通过 `upstream.provider-chat-path` 声明补全路径（如 Claude 的 `/v1/messages`）
 - **熔断实例**：`provider-openai`、`provider-claude`
-- **分布式追踪**：Micrometer Tracing + OpenTelemetry OTLP exporter
-  - 环境变量：`OTEL_EXPORTER_OTLP_ENDPOINT`（默认 `http://localhost:4318`）
-  - 采样率：`OTEL_SAMPLING_RATE`（默认 `1.0`）
 - **Provider 健康评分**：`GET /v1/routing/health?model=xxx`
   - 评分公式：`成功率×40 + (1-归一化延迟)×30 + (1-归一化成本)×30`
   - 支持策略：`static` / `dynamic` / `cost-optimized` / `latency-optimized`
@@ -442,7 +433,9 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -w /app <maven-ima
 
 - CI：`.github/workflows/ci.yml`（`clean verify` + 覆盖率门禁 + 打包上传）
 - 安全扫描：OWASP Dependency-Check（按需运行 `mvn dependency-check:check`，未纳入 CI）
-- 性能基线：稳态 P50 37.7ms / P95 44.6ms / 503 RPS，网关开销 ≈1.7ms（本机实测，原始数据本地存档）
+- 性能基线：稳态 P50 37.7ms / P95 44.6ms / 503 RPS，网关开销毫秒级（本机实测，原始数据本地存档）
+  2026-11-27 换 aiohttp 连接池压测端复测：网关净开销 0.7~0.8ms、吞吐保留 97%
+  （并发 1/20/50 各 3 轮 × 3000 请求）
 
 ---
 
@@ -467,4 +460,3 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -w /app <maven-ima
 - [x] 渠道多 Key 池 + 渠道级 RPM
 - [x] 竞品对比结论（vs New API / Octopus / LiteLLM；Octopus 经检索核实指向 bestruirui/octopus）
 - [x] 通道主动探测（定时健康测试 + 自动禁用/恢复）
-- [x] Nacos Config 配置中心（启动导入 + 动态刷新 + DB/Nacos/yml 优先级对账）
