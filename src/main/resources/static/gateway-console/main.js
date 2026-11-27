@@ -1132,6 +1132,24 @@ function fillSafetyForm(data) {
   document.getElementById("safety-injection").value = injection.join("\n");
   const pii = Array.isArray(data.piiPatterns) ? data.piiPatterns : [];
   document.getElementById("safety-pii").value = pii.join("\n");
+  // 沙箱检测默认不开放，服务端会整体不注册这个端点。这里按服务端给的开关隐藏按钮，
+  // 免得点下去只拿到 404。
+  applySandboxAvailability(Boolean(data.sandboxEnabled));
+}
+
+function applySandboxAvailability(available) {
+  const ids = ["safety-sandbox-text", "safety-sandbox-check", "safety-sandbox-result"];
+  ids.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.disabled = !available;
+      el.closest(".field")?.classList.toggle("is-disabled", !available);
+    }
+  });
+  if (!available) {
+    const result = document.getElementById("safety-sandbox-result");
+    if (result) result.value = "沙箱检测未开放（需服务端开启 safety.sandbox-enabled）";
+  }
 }
 
 async function loadSafety() {

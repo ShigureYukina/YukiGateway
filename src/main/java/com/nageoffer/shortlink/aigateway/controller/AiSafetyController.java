@@ -91,6 +91,9 @@ public class AiSafetyController {
     public Map<String, Object> current() {
         return Map.of(
                 "enabled", properties.getSafety().isEnabled(),
+                // 沙箱端点默认不注册，控制台据此决定是否显示「沙箱检测」按钮，
+                // 否则按钮点下去只会拿到 404
+                "sandboxEnabled", properties.getSafety().isSandboxEnabled(),
                 "inputStrategy", properties.getSafety().getInputStrategy(),
                 "outputStrategy", properties.getSafety().getOutputStrategy(),
                 "blockedWords", properties.getSafety().getBlockedWords(),

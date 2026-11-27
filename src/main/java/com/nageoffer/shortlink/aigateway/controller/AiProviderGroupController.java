@@ -6,6 +6,7 @@ import com.nageoffer.shortlink.aigateway.routing.ProviderGroupService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,10 +22,16 @@ import java.util.Map;
 
 /**
  * 通道组管理：把多个 provider 组成一个可负载均衡的组，并把模型绑定到组上。
+ * <p>
+ * 受 {@code short-link.ai-gateway.routing.groups.enabled} 控制，<b>默认关闭</b>。
+ * 通道组是可选增强：不配也能按 {@code provider-priority} 正常路由。
+ * 用不上的人没必要白白暴露这 7 个写端点（含删除组、解绑）。
  */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/v1/routing/groups")
+@ConditionalOnProperty(prefix = "short-link.ai-gateway.routing.groups", name = "enabled",
+        havingValue = "true")
 @Tag(name = "通道组", description = "通道分组、负载均衡策略与模型绑定")
 public class AiProviderGroupController {
 

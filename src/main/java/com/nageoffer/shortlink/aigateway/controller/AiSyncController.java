@@ -6,16 +6,19 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import reactor.core.publisher.Mono;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 上游元数据同步：模型清单与价格。
+ * 上游元数据同步的<b>只读观测</b>。
+ * <p>
+ * 这里刻意只留 {@code /status}：它不出网、不写状态，关掉写入口之后运维仍然要能看见
+ * 「同步是否启用 / 上次失败原因」，否则排障没有入口。
+ * <p>
+ * 三个会主动出网的 {@code POST} 在 {@link AiSyncTriggerController}，由独立开关控制。
  */
 @RestController
 @RequiredArgsConstructor
@@ -34,29 +37,5 @@ public class AiSyncController {
         result.put("price", modelPriceSyncService.status());
         result.put("model", modelCatalogSyncService.status());
         return result;
-    }
-
-    @Operation(summary = "手动同步价格", description = "立即从 models.dev 拉取一次价格")
-    @PostMapping("/prices")
-    public Mono<Map<String, Object>> syncPrices() {
-        return modelPriceSyncService.syncNow();
-    }
-
-    @Operation(summary = "手动发现模型", description = "立即向各渠道拉取一次模型清单")
-    @PostMapping("/models")
-    public Mono<Map<String, Object>> syncModels() {
-        return modelCatalogSyncService.syncNow();
-    }
-
-    @Operation(summary = "手动同步全部", description = "依次执行价格同步与模型发现")
-    @PostMapping("/all")
-    public Mono<Map<String, Object>> syncAll() {
-        return modelPriceSyncService.syncNow()
-                .flatMap(priceStatus -> modelCatalogSyncService.syncNow().map(modelStatus -> {
-                    Map<String, Object> result = new LinkedHashMap<>();
-                    result.put("price", priceStatus);
-                    result.put("model", modelStatus);
-                    return result;
-                }));
     }
 }

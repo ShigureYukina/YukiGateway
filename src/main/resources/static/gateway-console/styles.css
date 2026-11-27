@@ -246,6 +246,19 @@ textarea {
 .btn:hover { background: rgba(255, 255, 255, 0.1); transform: translateY(-1px); }
 .btn:active { transform: scale(0.98); }
 
+/* 未开放的端点：控件禁用后压暗，让用户一眼看出「这不是坏了，是没开」 */
+.btn:disabled,
+textarea:disabled,
+input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover { background: rgba(255, 255, 255, 0.05); transform: none; }
+.btn:disabled:active { transform: none; }
+
+.field.is-disabled label { opacity: 0.55; }
+
 .btn.primary {
   background: var(--accent);
   border-color: rgba(94, 106, 210, 0.5);
