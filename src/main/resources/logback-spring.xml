@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+
+    <!--
+      日志分两路，各走各的格式：
+        1) 「access」logger —— 每请求一行的访问日志，JSON 编码，异步写出，给外采用。
+        2) 其余所有日志 —— 文本格式，本地开发与 docker logs 看的时候还是熟悉的样式。
+
+      为什么不把全部日志转 JSON：框架启动日志和异常堆栈是给人看的，转 JSON 后堆栈被压成
+      一行带转义符的字符串，反而更难读。只有「需要按字段检索」的访问日志值得结构化。
+    -->
+
+    <property name="CONSOLE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"/>
+
+    <!-- 给人读的控制台输出 -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_PATTERN}</pattern>
+        </encoder>
+    </appender>
+
+    <!--
+      访问日志的实际落点：一行一个 JSON 对象。
+      includeMdc=true 让 requestId 成为顶层字段，外采侧不必从消息文本里抠；
+      fieldNames 里把 version 置空，免得每条都带一个 logback 版本号占位。
+    -->
+    <appender name="ACCESS_JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <includeMdc>true</includeMdc>
+            <timeZone>UTC</timeZone>
+            <fieldNames>
+                <timestamp>@timestamp</timestamp>
+                <version></version>
+                <message>message</message>
+                <logger>logger</logger>
+                <thread>thread</thread>
+                <level>level</level>
+                <stackTrace>stackTrace</stackTrace>
+            </fieldNames>
+        </encoder>
+    </appender>
+
+    <!--
+      访问日志的异步层：请求线程只把事件丢进内存队列就返回，由后台线程负责写 stdout。
+
+      为什么必须异步：日志点是 doFinally，运行在 Netty 的事件循环线程上。
+      ConsoleAppender 默认是同步的，一次 info 就是一次阻塞写。压测时 5000 rps
+      等于在事件循环上做 5000 次写盘，请求延迟会被日志本身拖长 —— 观测手段变成瓶颈，
+      比没有日志更糟。
+
+      三个关键参数的取舍：
+        queueSize=8192      内存上限。每条约 300 字节，满队列约 2.4 MB。
+        neverBlock=true     队列满时丢弃而不是阻塞。宁可丢日志，也不能让请求卡在打日志上。
+                            这是「先写内存、异步持久化」的必然代价，必须显式接受。
+        discardingThreshold=0  只在真正满了才丢。默认值是 queueSize/5，会在八成满时
+                            就开始丢 INFO —— 那会让日志在压力下悄悄变稀疏，比直接丢更迷惑。
+
+      丢弃时 logback 不报错也不计数上送。需要量化丢弃率时，改成自定义 appender
+      并在丢时递增一个 Micrometer 计数器（见 docs/DEVLOG.md 同日条目）。
+    -->
+    <appender name="ACCESS_ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <neverBlock>true</neverBlock>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>false</includeCallerData>
+        <appender-ref ref="ACCESS_JSON"/>
+    </appender>
+
+    <!--
+      访问日志：只走异步 JSON。additivity=false 避免被 root 的文本 appender 再打一遍
+
+      level 可被 AI_GATEWAY_ACCESS_LOG_LEVEL 覆盖（在 logback 里用 springProperty 读不到环境变量，
+      所以用 <property> 配合 ${VAR:-默认值} 的 logback 语法）。设成 OFF 可完全关掉，
+      用于压测时做 A/B 对照 —— 「加了日志到底掉了多少吞吐」必须能测，不能靠推测。
+    -->
+    <property name="ACCESS_LOG_LEVEL" value="${AI_GATEWAY_ACCESS_LOG_LEVEL:-INFO}"/>
+    <logger name="access" level="${ACCESS_LOG_LEVEL}" additivity="false">
+        <appender-ref ref="ACCESS_ASYNC"/>
+    </logger>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>
