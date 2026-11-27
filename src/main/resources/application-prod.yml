@@ -11,6 +11,15 @@ management:
 
 short-link:
   ai-gateway:
+    tenant:
+      # prod 强制开鉴权（ConfigSecurityStartupValidator 会拒绝在关闭状态下启动）。
+      # 这里写死 true 而不是照抄 base 的默认值：prod 没有"不校验 Key"这个选项，
+      # 想临时关停请设 AI_GATEWAY_SECURITY_ENABLED=false（管理面），不是关这个。
+      enabled: ${AI_GATEWAY_TENANT_ENABLED:true}
+      persistence:
+        # prod 必须接库：配置只存内存会导致多实例各说各话、重启即丢。
+        # ProductionSecurityPropertiesValidator 会拒绝在关闭状态下启动。
+        enabled: ${AI_GATEWAY_TENANT_DB_ENABLED:true}
     observability:
       tenant-metrics-enabled: true
       cache-event-metrics-enabled: true

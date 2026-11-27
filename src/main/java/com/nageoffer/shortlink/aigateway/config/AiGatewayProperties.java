@@ -313,6 +313,15 @@ public class AiGatewayProperties {
         private boolean enabled = false;
 
         /**
+         * 安全规则沙箱端点开关：控制 {@code POST /v1/safety/sandbox/check}。
+         * <p>
+         * 默认关闭。它是调规则时用的调试工具，会把当前生效的 blockedWords /
+         * promptInjection / pii 规则原样吐给调用方——等于公开「怎么绕过这层防护」。
+         * 与 {@link #enabled} 无关：安全过滤开着的时候沙箱也可以关着。
+         */
+        private boolean sandboxEnabled = false;
+
+        /**
          * 输入阶段策略：intercept / audit
          */
         private String inputStrategy = "intercept";

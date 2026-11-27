@@ -13,6 +13,15 @@ import java.time.Duration;
 @Data
 public class AiGatewaySyncProperties {
 
+    /**
+     * 定时同步总开关：控制 {@code GatewaySyncScheduler} 这个 Bean 是否注册。
+     * <p>
+     * 默认开启。关掉后两个自动同步都不会被调度——用于完全托管给外部调度系统，
+     * 或者纯离线环境（连 models.dev 都访问不到时，没必要留一个空转的定时器）。
+     * 与 {@link #manualTriggerEnabled} 无关：手动触发端点有它自己的开关。
+     */
+    private boolean scheduledEnabled = true;
+
     private PriceSync price = new PriceSync();
 
     private ModelSync model = new ModelSync();
@@ -21,6 +30,15 @@ public class AiGatewaySyncProperties {
      * 拉取上游元数据的单次请求超时。
      */
     private Duration timeout = Duration.ofSeconds(10);
+
+    /**
+     * 手动触发端点开关：控制 {@code POST /v1/sync/prices|models|all}。
+     * <p>
+     * 默认关闭。这三个端点会主动出网（models.dev 与各上游渠道），
+     * 暴露出去等于给匿名者一个出网跳板。定时同步不受影响，
+     * 只读的 {@code GET /v1/sync/status} 也不受影响。
+     */
+    private boolean manualTriggerEnabled = false;
 
     /**
      * 价格自动同步：从 models.dev 拉取模型单价。

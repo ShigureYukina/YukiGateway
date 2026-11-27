@@ -176,14 +176,14 @@ short-link:
           max-retries: 1
           retry-status-codes: [429, 500, 502, 503, 504]
     plugin:
-      enabled: true
+      enabled: ${AI_GATEWAY_PLUGIN_ENABLED:true}
       plugin-enabled-map:
         request-id-inject-plugin: true
         response-trace-plugin: true
       global-plugins: [request-id-inject-plugin, response-trace-plugin]
       route-plugins: {}
     rate-limit:
-      enabled: false
+      enabled: ${AI_GATEWAY_RATE_LIMIT_ENABLED:false}
       default-token-quota-per-minute: 60000
       default-token-quota-per-day: 1000000
       min-token-reserve: 128
@@ -192,13 +192,16 @@ short-link:
       # 客户端请求头可任意伪造，不再参与配额键。自定义维度（如可信代理覆写的 X-Real-IP）需显式配置
       key-dimensions: [ip]
     cache:
-      enabled: false
+      enabled: ${AI_GATEWAY_CACHE_ENABLED:false}
       ttl: 2m
       semantic-cache-enabled: false
       semantic-index-max-entries: 1000
       semantic-index-max-content-length: 2048
     safety:
-      enabled: false
+      enabled: ${AI_GATEWAY_SAFETY_ENABLED:false}
+      # 规则沙箱调试端点 /v1/safety/sandbox/check，默认关闭。
+      # 它会把生效中的规则集与正则原样返回，等于公开「怎么绕过这层防护」。
+      sandbox-enabled: ${AI_GATEWAY_SANDBOX_ENABLED:false}
       input-strategy: intercept
       output-strategy: intercept
       blocked-words: []
@@ -224,6 +227,10 @@ short-link:
           output-per1k: 15
     routing:
       fallback-enabled: false
+      # 通道组在线管理端点 /v1/routing/groups/**，默认关闭。
+      # 关掉不影响 yml 与 DB 里的组定义，只关掉在线增删改的入口。
+      groups:
+        enabled: ${AI_GATEWAY_ROUTING_GROUPS_ENABLED:false}
       provider-priority: [openai, claude]
       ab-enabled: false
       ab-provider: claude
@@ -250,13 +257,19 @@ short-link:
     # 写成 60s / 12h 会让应用在启动时直接报解析失败
     sync:
       timeout: 10s
+      # 定时同步总开关：关掉后 GatewaySyncScheduler 整个不注册。
+      # 两个子开关都关时也会自动不注册（判的是条件表达式），不用两处都写。
+      scheduled-enabled: ${AI_GATEWAY_SYNC_SCHEDULED_ENABLED:true}
+      # 手动触发端点 POST /v1/sync/prices|models|all，默认关闭。
+      # 这三个会主动出网，暴露出去等于给匿名者一个出网跳板；定时同步不受影响。
+      manual-trigger-enabled: ${AI_GATEWAY_SYNC_MANUAL_TRIGGER_ENABLED:false}
       price:
-        enabled: true
+        enabled: ${AI_GATEWAY_SYNC_PRICE_ENABLED:true}
         url: https://models.dev/api.json
         initial-delay: PT60S
         interval: PT12H
       model:
-        enabled: true
+        enabled: ${AI_GATEWAY_SYNC_MODEL_ENABLED:true}
         path: /v1/models
         initial-delay: PT90S
         interval: PT6H
@@ -307,9 +320,17 @@ short-link:
         # 云元数据主机名、userinfo、非 http(s) 不受这个开关影响，一律拒。
         allow-private-addresses: ${AI_GATEWAY_SSRF_ALLOW_PRIVATE:true}
     tenant:
-      enabled: false
+      # 数据面是否校验平台 API Key。默认 false（本地免配置即可调通），prod profile 会拒绝在关闭状态下启动。
+      # 必须留环境变量口子：此前这里是硬编码 false，prod 想打开只剩
+      # SHORTLINK_AIGATEWAY_TENANT_ENABLED 这种反直觉写法（连字符去掉、前缀改写），
+      # 全项目 23 个开关只有它没走 AI_GATEWAY_* 约定，极易在部署时漏配。
+      enabled: ${AI_GATEWAY_TENANT_ENABLED:false}
       persistence:
         enabled: ${AI_GATEWAY_TENANT_DB_ENABLED:false}
+        # 迁移失败时放行启动，按 yml 兜底配置对外服务。
+        # 数据面核心不依赖库：租户配置读不到就走 yml，错误码/鉴权/限流全都在。
+        # 若某环境要求「库没迁好就不许上线」，把它设成 false 恢复 fail-fast。
+        continue-on-migration-error: ${AI_GATEWAY_CONTINUE_ON_MIGRATION_ERROR:true}
       default-tenant-id: global
       default-app-id: default-app
       default-key-id: default-key

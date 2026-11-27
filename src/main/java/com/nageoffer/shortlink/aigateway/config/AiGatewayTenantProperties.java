@@ -66,6 +66,19 @@ public class AiGatewayTenantProperties {
          * 是否启用多租户配置的数据库读取。
          */
         private boolean enabled = false;
+
+        /**
+         * 数据库迁移失败时是否允许应用继续启动。
+         * <p>
+         * <b>默认允许（true）</b>。理由：迁移属于「附加能力」，数据面核心只依赖 yml 兜底配置
+         * 就能服务。库不可达时若直接终止启动，连健康检查和错误码都拿不到，排查反而更难。
+         * 放行启动后，{@code TenantConfigQueryService} 的快照加载会走它自己的
+         * {@code onErrorResume} 分支——打日志、清空快照、按 yml 兜底服务，
+         * 这正是该类注释里写的「宁可先按兜底配置服务，也不要拒绝启动」。
+         * <p>
+         * 生产环境如果要求「库没迁好就不许上线」，设为 false 即恢复 fail-fast。
+         */
+        private boolean continueOnMigrationError = true;
     }
 
     @Data
