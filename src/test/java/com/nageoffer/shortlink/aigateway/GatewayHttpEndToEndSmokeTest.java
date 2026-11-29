@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway;
 
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,6 +28,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
  * 数据面请求会因为缺少上游凭证或 Redis 不可达而失败，但<b>失败也得是「有结构的失败」</b>——
  * 这正是本类要盯的：任何情况下都不能变成框架默认的 500 白页，也不能丢掉 X-Request-Id。
  */
+@Tag("slow")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "short-link.ai-gateway.tenant.persistence.enabled=false",
         // 关掉定时任务类后台线程，避免它们在没有 Redis 时刷日志干扰断言

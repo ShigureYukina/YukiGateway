@@ -20,8 +20,11 @@ jobs:
           java-version: '17'
           cache: maven
 
+      # -Pfull 把 @Tag("slow") 的 4 个端到端类也跑上：Bean 装配、过滤器链、
+      # 协议线格式、完整成功链路。这些拦的是覆盖率看不见的问题，本地默认跳过，
+      # 由 CI 守门。本地不带 -Pfull 是 654 条 / 48.6s，带上是 673 条 / 148.4s。
       - name: Build & Test
-        run: mvn -B clean verify
+        run: mvn -B clean verify -Pfull
 
       - name: Package
         run: mvn -B -DskipTests package

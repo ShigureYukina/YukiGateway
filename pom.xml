@@ -28,6 +28,14 @@
         <!-- Boot 3.3.2 托管的是 1.19.8，其 docker-java 仍用 v1.32 探测 Docker，
              而当前 Docker Desktop 已拒绝低版本 API（/v1.32/info 返回 400） -->
         <testcontainers.version>1.21.3</testcontainers.version>
+        <!--
+          默认排除 @Tag("slow") 的 4 个端到端类。实测（12 逻辑核，mvn clean verify）：
+          全量 673 条 148.4s / 654 条 48.6s，而覆盖率几乎不动（LINE 0.84 vs 0.8431）。
+          慢的这 19 条验的是装配与链路连通（Bean 装配、过滤器链、协议线格式、完整成功链路），
+          它们拦的是"容器起不来/装配错"这类覆盖率看不见的问题，所以不能删，只能挪。
+          CI 用 -Pfull 跑全量守门（见 .github/workflows/ci.yml），本地默认走快档。
+        -->
+        <test.excluded.groups>slow</test.excluded.groups>
     </properties>
 
     <dependencyManagement>
@@ -311,6 +319,8 @@
                 <configuration>
                     <forkCount>2</forkCount>
                     <reuseForks>true</reuseForks>
+                    <!-- 空串=不排除，由 full profile 覆写；见 <properties> 里的说明 -->
+                    <excludedGroups>${test.excluded.groups}</excludedGroups>
                     <!-- docker-java 3.4.2 默认把 API 版本协商到 1.32，Docker Desktop 29
                          已拒绝低版本（/v1.32/info 返回 400），Testcontainers 会判为"没有 Docker"
                          并把 @Testcontainers 类静默全部跳过 —— 看着构建通过，实际一条没跑。
@@ -347,4 +357,18 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          全量档：把 @Tag("slow") 的端到端类也跑上。CI 用这个，本地默认不用。
+          为什么放在 profile 而不是写死 <excludedGroups></excludedGroups>：
+          写死就再也跑不到了；放 profile 至少留了一条"一条命令跑全量"的路。
+        -->
+        <profile>
+            <id>full</id>
+            <properties>
+                <test.excluded.groups></test.excluded.groups>
+            </properties>
+        </profile>
+    </profiles>
 </project>

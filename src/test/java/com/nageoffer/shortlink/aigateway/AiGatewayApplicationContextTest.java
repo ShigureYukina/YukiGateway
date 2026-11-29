@@ -17,6 +17,7 @@ import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigPublisher;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigService;
 import com.nageoffer.shortlink.aigateway.security.PasswordEncoderSupport;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,6 +40,7 @@ import java.util.function.Predicate;
  *   <li>新增的 yml 配置项必须能绑定到 {@code AiGatewayProperties}。</li>
  * </ul>
  */
+@Tag("slow")
 @SpringBootTest(properties = {
         "short-link.ai-gateway.tenant.persistence.enabled=false"
 })
