@@ -1,0 +1,40 @@
+# 构建上下文瘦身：仓库根目录下 129MB 的本地状态不该进 docker daemon。
+# 之前每次 docker build 都要把这坨传进去，CI 的 docker job 首跑特别慢。
+
+# 本地工具链（用户自行下载的 JDK / Maven，见 .toolchain/）
+.toolchain/
+
+# Maven 构建产物
+target/
+.mvn/
+
+# 本地文档与实验材料（本来就不入库）
+docs/
+openspec/
+scripts/
+_archive/
+
+# 本地工具状态
+.ua/
+.codebuddy/
+.opencode/
+.tmplibs/
+
+# IDE / 系统
+.idea/
+.vscode/
+.vscode-test/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 环境变量文件（模板也要排除，镜像内不接受任何本地键值）
+.env
+.env.*
+!.env.example
+
+# 日志与临时文件
+*.log
+logs/
+*.pid
+*.tmp

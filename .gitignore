@@ -66,6 +66,8 @@ venv/
 .codebuddy/
 .edge_tmp/
 .tmplibs/
+# 本地下载的 JDK / Maven（507MB，绝不入库；CI 自带 toolchain）
+.toolchain/
 
 # Personal files — never publish (含手机号/邮箱)
 resume.html

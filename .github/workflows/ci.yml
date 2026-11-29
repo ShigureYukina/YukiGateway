@@ -99,27 +99,43 @@ jobs:
             --server.port=8010 \
             --short-link.ai-gateway.tenant.persistence.enabled=false \
             > gateway.log 2>&1 &
+          # 判 liveness 分组而不是总状态：总状态里含 redis，无 Redis 时必然是 DOWN。
+          # 这条 job 要守的是「没有外部依赖也能起、进程活着」，redis 探针不属于这个断言。
           for i in $(seq 1 60); do
-            if curl -fs http://localhost:8010/actuator/health | grep -q '"status":"UP"'; then
-              echo "healthy without any external dependency"
+            if curl -fs http://localhost:8010/actuator/health/liveness | grep -q '"status":"UP"'; then
+              echo "process alive without any external dependency"
               exit 0
             fi
             sleep 2
           done
-          echo "::error::gateway did not become healthy without Redis/MySQL"
+          echo "::error::gateway did not become alive without Redis/MySQL"
           tail -100 gateway.log
           exit 1
 
+      - name: Total status must stay honest about the missing Redis
+        run: |
+          # readiness 含 redis，无 Redis 时应当是 DOWN（503）而 not 200——若这里变绿，
+          # 说明有人把 redis 从就绪判定里悄悄摘了，探针会放过一个真连不上缓存的实例。
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+            http://localhost:8010/actuator/health/readiness)
+          echo "readiness responded with: $code"
+          if [ "$code" != "503" ]; then
+            echo "::error::readiness should report DOWN (503) without Redis, got $code"
+            exit 1
+          fi
+
       - name: Data plane must answer instead of hanging
         run: |
-          # 无依赖时数据面允许失败，但必须在 10 秒内给出响应。
-          # 挂死比报错更难排查，这条卡的是「有依赖才连、没依赖就阻塞」这类退化。
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+          # 无依赖时数据面允许失败（5xx），但必须「给出响应」而不是挂死或 000。
+          # 实测无 Redis 时数据面约 10s 返回 502：连接池取连接等满
+          # AI_GATEWAY_UPSTREAM_PENDING_ACQUIRE_MS（默认 10s）后快速失败，
+          # 所以 --max-time 给 30s，判的是「有没有响应」而不是「多快」。
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
             -X POST http://localhost:8010/v1/chat/completions \
             -H 'Content-Type: application/json' \
-            -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}' || echo "timeout")
+            -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}' || echo "curl-failed")
           echo "data plane responded with: $code"
-          if [ "$code" = "timeout" ]; then
+          if [ "$code" = "curl-failed" ] || [ "$code" = "000" ]; then
             echo "::error::data plane hung without external dependencies"
             tail -60 gateway.log
             exit 1
