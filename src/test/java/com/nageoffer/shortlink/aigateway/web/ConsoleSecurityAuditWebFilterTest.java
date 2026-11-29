@@ -1,5 +1,6 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.web;
 
+import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.audit.AuditLogService;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;

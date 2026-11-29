@@ -1,7 +1,8 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.web;
 
 import com.alibaba.fastjson2.JSON;
 import com.nageoffer.shortlink.aigateway.audit.AuditLogService;
+import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.dto.resp.AiGatewayErrorRespDTO;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorMapper;

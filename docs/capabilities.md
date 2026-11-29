@@ -99,7 +99,7 @@ README 的「能力一览」是给读者判断"这项目能干什么"的；本�
 | 实时链路 SSE | `controller/AiTraceController.java:36 stream` | 总线 `observability/AiRequestTraceBus.java`（88 行），发布 `RequestTracePublisher.java`（52 行）；无人订阅直接短路 |
 | 最近链路 | `controller/AiTraceController.java:47 recent` | — |
 | 账单导出 | `controller/AiBillingController.java:36 export` | `observability/BillingExportService.java`，单次最多导 31 天（`:21`）；明细 TTL 7 天见 `observability/AiGatewayMetricsKeys.java:81 CALL_TTL` |
-| 访问日志（JSON 单行） | — | `observability/AccessLogWebFilter.java`（120 行） |
+| 访问日志（JSON 单行） | — | `web/AccessLogWebFilter.java`（120 行）；同包的 `GatewayResponseHeaderWebFilter` 负责 requestId 与限流头 |
 
 ## 11. 渠道主动探测
 

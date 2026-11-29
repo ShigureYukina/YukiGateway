@@ -1,5 +1,7 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.security.validation;
 
+import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
+import com.nageoffer.shortlink.aigateway.config.AiGatewaySecurityProperties;
 import com.nageoffer.shortlink.aigateway.security.PasswordEncoderSupport;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;

@@ -1,6 +1,7 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.security.validation;
 
 import org.junit.jupiter.api.Assertions;
+import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 

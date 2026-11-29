@@ -2,7 +2,7 @@ package com.nageoffer.shortlink.aigateway.controller;
 
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
 import com.nageoffer.shortlink.aigateway.observability.AccessLogFields;
-import com.nageoffer.shortlink.aigateway.observability.AccessLogWebFilter;
+import com.nageoffer.shortlink.aigateway.web.AccessLogWebFilter;
 import com.nageoffer.shortlink.aigateway.security.ApiKeyAuthService;
 import com.nageoffer.shortlink.aigateway.service.AiGatewayService;
 import com.nageoffer.shortlink.aigateway.tenant.TenantContext;

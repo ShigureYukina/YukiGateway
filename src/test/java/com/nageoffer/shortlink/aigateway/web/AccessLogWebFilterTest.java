@@ -1,6 +1,7 @@
-package com.nageoffer.shortlink.aigateway.observability;
+package com.nageoffer.shortlink.aigateway.web;
 
 import ch.qos.logback.classic.Logger;
+import com.nageoffer.shortlink.aigateway.observability.AccessLogFields;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;

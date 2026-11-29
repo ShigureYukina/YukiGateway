@@ -1,4 +1,4 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.web;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;

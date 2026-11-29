@@ -1,4 +1,4 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.web;
 
 import com.nageoffer.shortlink.aigateway.governance.RateLimitHeaderService;
 import lombok.RequiredArgsConstructor;

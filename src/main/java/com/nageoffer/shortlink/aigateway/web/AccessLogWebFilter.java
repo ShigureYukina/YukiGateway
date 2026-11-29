@@ -1,5 +1,6 @@
-package com.nageoffer.shortlink.aigateway.observability;
+package com.nageoffer.shortlink.aigateway.web;
 
+import com.nageoffer.shortlink.aigateway.observability.AccessLogFields;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
@@ -90,7 +91,7 @@ public class AccessLogWebFilter implements WebFilter {
         // 本过滤器排得更早，手里这个 exchange 的请求头上根本没有那个头（实测一直是 "-"）。
         // attribute 是在原始 exchange 上写的，两层都看得到。
         Object requestIdAttribute = exchange.getAttribute(
-                com.nageoffer.shortlink.aigateway.config.GatewayResponseHeaderWebFilter.REQUEST_ID_ATTRIBUTE);
+                com.nageoffer.shortlink.aigateway.web.GatewayResponseHeaderWebFilter.REQUEST_ID_ATTRIBUTE);
         String requestId = requestIdAttribute == null ? "-" : String.valueOf(requestIdAttribute);
 
         MDC.put(MDC_REQUEST_ID, requestId);

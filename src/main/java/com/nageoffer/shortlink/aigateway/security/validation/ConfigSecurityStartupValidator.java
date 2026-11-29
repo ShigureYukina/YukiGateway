@@ -1,5 +1,6 @@
-package com.nageoffer.shortlink.aigateway.config;
+package com.nageoffer.shortlink.aigateway.security.validation;
 
+import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.upstream.OutboundUrlValidator;
 import com.nageoffer.shortlink.aigateway.upstream.UpstreamUrlSupport;
 import jakarta.annotation.PostConstruct;
