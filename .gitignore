@@ -74,7 +74,16 @@ resume.html
 新建文本文档.txt
 
 # 文档与实验材料：仅在本地保留，不入库（仓库只存可运行代码）
-/docs/
+# 用 /docs/* 而不是 /docs/：排除整个目录后 git 不再向下遍历，下面的否定规则一律失效
+/docs/*
+# 例外：部署与运维说明书随仓库分发（内容是从 README 抽出的技术文档，无敏感信息）。
+# 其余 docs/ 子目录（DEVLOG、product 竞品分析、load 压测原始数据、qa、api-inventory）继续仅本地保留。
+!/docs/setup.md
+!/docs/api-usage.md
+!/docs/testing.md
+!/docs/operations.md
+!/docs/observability/
+!/docs/observability/README.md
 /openspec/
 /.opencode/
 /scripts/
