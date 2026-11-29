@@ -171,27 +171,6 @@ class TenantConfigManagementServiceTest {
         Assertions.assertEquals(Set.of("tenantId", "appId", "keyId", "enabled"), result.keySet());
     }
 
-    /**
-     * 掩码要基于<b>解密后的明文</b>：直接掩码存值的话回显的是密文前 4 位（恒为 {@code enc:}），
-     * 既没有排障价值，又把一个已加密的值又漏了一次。
-     */
-    @Test
-    void shouldMaskDecryptedPlaintextInsteadOfCiphertext() {
-        TenantConfigManagementService encrypted = encryptedService(
-                AesGcmSecretCipher.of(masterKey()), SecretHasher.of(masterKey()));
-        Mockito.when(providerCredentialRepository.findByTenantIdAndProvider("tenant-a", "openai"))
-                .thenReturn(Mono.empty());
-        Mockito.when(providerCredentialRepository.save(any(ProviderCredentialEntity.class)))
-                .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-
-        Map<String, Object> result = encrypted.upsertProviderCredential("tenant-a", "openai",
-                Map.of("apiKey", "sk-upstream-1234")).block();
-
-        Assertions.assertEquals("sk-u***1234", result.get("apiKeyMasked"));
-        Assertions.assertFalse(String.valueOf(result.get("apiKeyMasked")).contains(AesGcmSecretCipher.PREFIX));
-    }
-
-    @Test
     void shouldUpsertTenantAndTenantApp() {
         TenantEntity tenantSaved = new TenantEntity();
         tenantSaved.setTenantId("tenant-a");

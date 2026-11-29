@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.service;
 
+import com.nageoffer.shortlink.aigateway.service.AiCacheFacade;
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
 import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
@@ -65,11 +66,16 @@ class AiGatewayServiceTenantModelPolicyTest {
                 Mockito.mock(AiGatewayMetricsRecorder.class),
                 Mockito.mock(RedisTokenQuotaService.class),
                 Mockito.mock(UsageExtractor.class),
+                new AiCacheFacade(
                 Mockito.mock(AiCacheControlService.class),
                 Mockito.mock(AiCacheKeyService.class),
                 Mockito.mock(AiCacheStatsService.class),
                 Mockito.mock(RedisResponseCacheService.class),
                 Mockito.mock(NoopSemanticCacheService.class),
+                properties,
+                Mockito.mock(AiGatewayTracer.class),
+                tracePublisher,
+                Mockito.mock(AiGatewayMetricsRecorder.class)),
                 properties,
                 Mockito.mock(AiGatewayTracer.class),
                 new RateLimitHeaderService(),

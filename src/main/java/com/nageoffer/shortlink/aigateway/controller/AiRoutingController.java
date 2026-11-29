@@ -41,13 +41,6 @@ public class AiRoutingController {
         this.runtimeConfigPublisher = runtimeConfigPublisher;
     }
 
-    /**
-     * 保留给不接配置中心的单元测试：写入只改本实例内存。
-     */
-    public AiRoutingController(ProviderRoutingService providerRoutingService, RoutingPlanResolver routingPlanResolver) {
-        this(providerRoutingService, routingPlanResolver, RuntimeConfigPublisher.noPersistence());
-    }
-
     @Operation(summary = "查询路由配置", description = "返回 defaultProvider/providerBaseUrl/modelAlias/fallback 配置")
     @GetMapping("/config")
     public Map<String, Object> config() {

@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
+import com.nageoffer.shortlink.aigateway.service.AiCacheFacade;
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
 import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.governance.ProviderRateLimitService;
@@ -211,11 +212,16 @@ class MultiTenantGatewayFlowTest {
                 metricsRecorder,
                 quotaService,
                 Mockito.mock(UsageExtractor.class),
-                new AiCacheControlService(properties),
-                new AiCacheKeyService(),
-                new AiCacheStatsService(),
-                responseCacheService,
-                Mockito.mock(NoopSemanticCacheService.class),
+                new AiCacheFacade(
+                        new AiCacheControlService(properties),
+                        new AiCacheKeyService(),
+                        new AiCacheStatsService(),
+                        responseCacheService,
+                        Mockito.mock(NoopSemanticCacheService.class),
+                        properties,
+                        Mockito.mock(AiGatewayTracer.class),
+                        tracePublisher,
+                        metricsRecorder),
                 properties,
                 Mockito.mock(AiGatewayTracer.class),
                 new RateLimitHeaderService(),

@@ -64,6 +64,19 @@ public class ProviderGroupService {
      */
     private final Map<String, AtomicInteger> roundRobinCursor = new ConcurrentHashMap<>();
 
+    /**
+     * 组内排序策略表。
+     * <p>
+     * 用表而不是 switch：{@code orderMembers} 只负责「取出策略并调用」，
+     * 新增策略是加一条注册，不是修改既有分支判断。
+     */
+    private final Map<AiGatewayRoutingProperties.LoadBalanceStrategy, GroupOrdering> ORDERINGS = Map.of(
+            AiGatewayRoutingProperties.LoadBalanceStrategy.PRIORITY, (members, model, group) -> byPriority(members),
+            AiGatewayRoutingProperties.LoadBalanceStrategy.DYNAMIC, (members, model, group) -> byHealth(members, model),
+            AiGatewayRoutingProperties.LoadBalanceStrategy.ROUND_ROBIN, (members, model, group) -> rotate(members, nextCursor(group.name())),
+            AiGatewayRoutingProperties.LoadBalanceStrategy.RANDOM, (members, model, group) -> rotate(members, ThreadLocalRandom.current().nextInt(members.size())),
+            AiGatewayRoutingProperties.LoadBalanceStrategy.WEIGHTED, (members, model, group) -> byWeight(members));
+
     private volatile GroupSnapshot snapshot = GroupSnapshot.empty();
 
     private volatile String snapshotSource = SOURCE_YML;
@@ -310,13 +323,11 @@ public class ProviderGroupService {
         if (members.size() <= 1) {
             return members;
         }
-        return switch (group.strategy()) {
-            case PRIORITY -> byPriority(members);
-            case DYNAMIC -> byHealth(members, model);
-            case ROUND_ROBIN -> rotate(members, nextCursor(group.name()));
-            case RANDOM -> rotate(members, ThreadLocalRandom.current().nextInt(members.size()));
-            case WEIGHTED -> byWeight(members);
-        };
+        // 策略分派查表而非 switch：新增一种负载均衡只需在 ORDERINGS 里加一条，
+        // 不用回来改这个方法（此前加第 6 种策略必须动这里）。
+        GroupOrdering ordering = ORDERINGS.get(group.strategy());
+        // 库里的脏值（未知策略）回退优先级序：与改造前 switch 无匹配分支时的兜底一致
+        return ordering == null ? byPriority(members) : ordering.order(members, model, group);
     }
 
     /**
@@ -534,6 +545,17 @@ public class ProviderGroupService {
      * 管理面提交的成员定义。
      */
     public record MemberSpec(String provider, String model, Integer weight, Integer priority) {
+    }
+
+    /**
+     * 组内成员排序策略。
+     * <p>
+     * 参数 {@code model} 只在 DYNAMIC 下使用，其余策略忽略它。
+     */
+    @FunctionalInterface
+    private interface GroupOrdering {
+
+        List<GroupMember> order(List<GroupMember> members, String model, GroupDefinition group);
     }
 
     private record GroupDefinition(String name,

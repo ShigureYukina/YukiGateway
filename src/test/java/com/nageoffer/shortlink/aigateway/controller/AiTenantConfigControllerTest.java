@@ -3,6 +3,7 @@ package com.nageoffer.shortlink.aigateway.controller;
 import com.nageoffer.shortlink.aigateway.audit.AuditLogService;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTenantProperties;
+import com.nageoffer.shortlink.aigateway.persistence.service.ProviderCredentialService;
 import com.nageoffer.shortlink.aigateway.persistence.service.TenantConfigManagementService;
 import com.nageoffer.shortlink.aigateway.persistence.service.TenantConfigQueryService;
 import com.nageoffer.shortlink.aigateway.security.ConsoleAuthService;
@@ -26,6 +27,7 @@ class AiTenantConfigControllerTest {
     private AuditLogService auditLogService;
     private TenantConfigQueryService tenantConfigQueryService;
     private TenantConfigManagementService tenantConfigManagementService;
+    private ProviderCredentialService providerCredentialService;
     private WebTestClient webTestClient;
 
     @BeforeEach
@@ -34,13 +36,15 @@ class AiTenantConfigControllerTest {
         auditLogService = Mockito.mock(AuditLogService.class);
         tenantConfigQueryService = Mockito.mock(TenantConfigQueryService.class);
         tenantConfigManagementService = Mockito.mock(TenantConfigManagementService.class);
+        providerCredentialService = Mockito.mock(ProviderCredentialService.class);
         Mockito.when(consoleAuthService.authenticate(any()))
                 .thenReturn(new ConsoleAuthService.AuthPrincipal("admin", "admin"));
         webTestClient = WebTestClient.bindToController(new AiTenantConfigController(
                         consoleAuthService,
                         auditLogService,
                         tenantConfigQueryService,
-                        tenantConfigManagementService))
+                        tenantConfigManagementService,
+                        providerCredentialService))
                 .controllerAdvice(new AiGatewayExceptionHandler(new AiGatewayProperties(), org.springframework.util.unit.DataSize.ofBytes(262144)))
                 .build();
     }

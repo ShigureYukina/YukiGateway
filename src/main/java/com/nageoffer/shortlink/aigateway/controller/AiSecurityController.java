@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
+import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.audit.AuditLogService;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.dto.req.ConsoleLoginReqDTO;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -45,15 +47,6 @@ public class AiSecurityController {
         this.consoleAuthService = consoleAuthService;
         this.auditLogService = auditLogService;
         this.runtimeConfigPublisher = runtimeConfigPublisher;
-    }
-
-    /**
-     * 保留给不接配置中心的单元测试：写入只改本实例内存。
-     */
-    public AiSecurityController(AiGatewayProperties properties,
-                                ConsoleAuthService consoleAuthService,
-                                AuditLogService auditLogService) {
-        this(properties, consoleAuthService, auditLogService, RuntimeConfigPublisher.noPersistence());
     }
 
     @Operation(summary = "登录校验")
@@ -107,26 +100,18 @@ public class AiSecurityController {
         ConsoleAuthService.AuthPrincipal principal = consoleAuthService.authenticate(headers);
         consoleAuthService.assertWriteAllowed(principal);
 
-        Object enabled = requestParam.get("enabled");
-        if (enabled instanceof Boolean enabledValue) {
-            if (!enabledValue && RuntimeConfigSupport.securityForceEnabled()) {
+        Boolean enabled = RequestParams.optionalBoolean(requestParam, "enabled");
+        if (enabled != null) {
+            if (!enabled && RuntimeConfigSupport.securityForceEnabled()) {
                 throw new AiGatewayClientException(AiGatewayErrorCode.BAD_REQUEST,
                         "本实例的安全开关被 " + RuntimeConfigSupport.SECURITY_FORCE_ENABLED_KEY
                                 + " 强制开启，拒绝关闭；请先移除该环境变量或系统属性");
             }
-            properties.getSecurity().setEnabled(enabledValue);
+            properties.getSecurity().setEnabled(enabled);
         }
-        Object writeRoles = requestParam.get("writeRoles");
-        if (writeRoles instanceof java.util.List<?> listValue) {
-            java.util.List<String> roles = listValue.stream()
-                    .map(String::valueOf)
-                    .map(String::trim)
-                    .filter(each -> !each.isBlank())
-                    .distinct()
-                    .toList();
-            if (!roles.isEmpty()) {
-                properties.getSecurity().setWriteRoles(roles);
-            }
+        List<String> writeRoles = RequestParams.optionalStringList(requestParam, "writeRoles");
+        if (writeRoles != null && !writeRoles.isEmpty()) {
+            properties.getSecurity().setWriteRoles(writeRoles);
         }
 
         auditLogService.record(principal.username(), principal.role(), "SECURITY_UPDATE", "/v1/security/config", true, "更新安全配置");

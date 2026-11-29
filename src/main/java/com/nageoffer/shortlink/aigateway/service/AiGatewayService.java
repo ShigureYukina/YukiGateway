@@ -5,14 +5,9 @@ import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayTracer.Span;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorMapper;
-import com.nageoffer.shortlink.aigateway.governance.AiCacheControlService;
-import com.nageoffer.shortlink.aigateway.governance.AiCacheKeyService;
-import com.nageoffer.shortlink.aigateway.governance.AiCacheStatsService;
 import com.nageoffer.shortlink.aigateway.governance.QuotaPreCheckContext;
 import com.nageoffer.shortlink.aigateway.governance.RateLimitHeaderService;
-import com.nageoffer.shortlink.aigateway.governance.RedisResponseCacheService;
 import com.nageoffer.shortlink.aigateway.governance.RedisTokenQuotaService;
-import com.nageoffer.shortlink.aigateway.governance.SemanticCacheService;
 import com.nageoffer.shortlink.aigateway.governance.StreamUsageCollector;
 import com.nageoffer.shortlink.aigateway.governance.UsageDetail;
 import com.nageoffer.shortlink.aigateway.governance.UsageExtractor;
@@ -80,15 +75,7 @@ public class AiGatewayService {
 
     private final UsageExtractor usageExtractor;
 
-    private final AiCacheControlService aiCacheControlService;
-
-    private final AiCacheKeyService aiCacheKeyService;
-
-    private final AiCacheStatsService aiCacheStatsService;
-
-    private final RedisResponseCacheService redisResponseCacheService;
-
-    private final SemanticCacheService semanticCacheService;
+    private final AiCacheFacade aiCacheFacade;
 
     private final AiGatewayProperties properties;
 
@@ -121,12 +108,12 @@ public class AiGatewayService {
         tracePublisher.publish(requestId, tenantContext, AiRequestTraceEvent.STAGE_ROUTING, "ok",
                 routing.getProvider(), routing.getProviderModel(), "routeSource=" + routing.getRouteSource(), null, Boolean.FALSE);
         HttpHeaders forwardHeaders = buildForwardHeaders(headers, requestId);
-        boolean cacheEnabled = aiCacheControlService.enabledForRequest(headers, false);
-        String cacheKey = cacheEnabled ? aiCacheKeyService.build(tenantContext, routing.getProvider(), routing.getProviderModel(), request) : null;
+        boolean cacheEnabled = aiCacheFacade.enabled(headers);
+        String cacheKey = cacheEnabled ? aiCacheFacade.key(tenantContext, routing, request) : null;
         List<RouteTarget> routeTargets = RouteTarget.from(routing);
 
         Mono<String> cachedResponse = cacheEnabled
-                ? loadFromCache(cacheKey, span, routing, request, tenantContext, requestId)
+                ? aiCacheFacade.load(cacheKey, span, routing, request, tenantContext, requestId)
                 : Mono.empty();
 
         return cachedResponse.switchIfEmpty(Mono.defer(() -> {
@@ -157,7 +144,7 @@ public class AiGatewayService {
                                     log.warn("usage missing from upstream response, quota stays at reserved value: requestId={}", requestId);
                                 }
                                 if (cacheEnabled) {
-                                    writeCache(cacheKey, body, routing, request, tenantContext, requestId);
+                                    aiCacheFacade.write(cacheKey, body, routing, request, tenantContext, requestId);
                                 }
                                 long tokenIn = usageDetail == null ? 0L : safeLong(usageDetail.getPromptTokens());
                                 long tokenOut = usageDetail == null ? 0L : safeLong(usageDetail.getCompletionTokens());
@@ -168,13 +155,8 @@ public class AiGatewayService {
                                         attemptResult.provider(), attemptResult.providerModel(), null, start, Boolean.FALSE);
                                 routingPlanResolver.recordOutcome(attemptResult.provider(), attemptResult.providerModel(),
                                         latencyMillis, true, tokenIn, tokenOut);
-                                metricsRecorder.recordCall(AiCallRecord.builder()
-                                        .requestId(requestId)
-                                        .provider(attemptResult.provider())
-                                        .model(attemptResult.providerModel())
-                                        .tenantId(tenantContext.tenantId())
-                                        .appId(tenantContext.appId())
-                                        .keyId(tenantContext.keyId())
+                                metricsRecorder.recordCall(AiCallRecord
+                                        .forRequest(requestId, tenantContext, attemptResult.provider(), attemptResult.providerModel())
                                         .tokenIn(tokenIn)
                                         .tokenOut(tokenOut)
                                         .latencyMillis(latencyMillis)
@@ -189,13 +171,8 @@ public class AiGatewayService {
                                         routing.getProvider(), routing.getProviderModel(), ex.getMessage(), start, Boolean.FALSE);
                                 aiGatewayTracer.tag(span, "error", ex.getMessage());
                                 aiGatewayTracer.endWithError(span, ex);
-                                metricsRecorder.recordCall(AiCallRecord.builder()
-                                        .requestId(requestId)
-                                        .provider(routing.getProvider())
-                                        .model(routing.getProviderModel())
-                                        .tenantId(tenantContext.tenantId())
-                                        .appId(tenantContext.appId())
-                                        .keyId(tenantContext.keyId())
+                                metricsRecorder.recordCall(AiCallRecord
+                                        .forRequest(requestId, tenantContext, routing.getProvider(), routing.getProviderModel())
                                         .tokenIn(0L)
                                         .tokenOut(0L)
                                         .latencyMillis(Duration.between(start, Instant.now()).toMillis())
@@ -205,127 +182,6 @@ public class AiGatewayService {
                             })
                             .map(AttemptResult::body));
         }));
-    }
-
-    /**
-     * 精确缓存 + 语义缓存读取：命中则结束 span 并返回缓存体，未命中记录 miss 统计后返回空 Mono。
-     * <p>
-     * 精确缓存走响应式 Redis；语义缓存实现目前仍是同步客户端，因此放到弹性线程池执行，
-     * 避免在 Netty 事件循环上阻塞。
-     */
-    private Mono<String> loadFromCache(String cacheKey, Span span, AiRoutingResult routing,
-                                       AiChatCompletionReqDTO request, TenantContext tenantContext, String requestId) {
-        return redisResponseCacheService.get(cacheKey)
-                .flatMap(cached -> {
-                    recordCacheHit(CacheHitKind.EXACT, span, routing, tenantContext, requestId);
-                    return Mono.just(cached);
-                })
-                .switchIfEmpty(Mono.defer(() -> findSemanticCached(routing, request, tenantContext)
-                        .flatMap(semanticCached -> {
-                            recordCacheHit(CacheHitKind.SEMANTIC, span, routing, tenantContext, requestId);
-                            return Mono.just(semanticCached);
-                        })
-                        .switchIfEmpty(Mono.defer(() -> {
-                            tracePublisher.publish(requestId, tenantContext, AiRequestTraceEvent.STAGE_CACHE, "miss",
-                                    routing.getProvider(), routing.getProviderModel(), null, null, Boolean.FALSE);
-                            aiCacheStatsService.recordMiss();
-                            metricsRecorder.recordTenantCacheEvent(tenantContext.tenantId(), "miss");
-                            return Mono.empty();
-                        }))));
-    }
-
-    /**
-     * 缓存命中的统一记录点。
-     * <p>
-     * 精确命中与语义命中是同一类事实——这次请求没有打到上游，因此它必须在三处统计上给出一致的结论：
-     * <ul>
-     *   <li>{@link AiCacheStatsService} 快照：按命中类型分别计数，供 {@code /v1/cache/stats} 看进程内趋势；</li>
-     *   <li>Redis 租户聚合：两类命中都计入 {@code cacheHit}；</li>
-     *   <li>调用明细 {@link AiCallRecord}：账单导出与调用列表的数据源。</li>
-     * </ul>
-     * 语义命中原先漏写调用明细，于是出现"租户 cacheHit 记到了、调用列表里却找不到这次请求"，
-     * 两个数字天然对不上。两类命中的写入收进这一个方法，就不会再各写一半。
-     */
-    private void recordCacheHit(CacheHitKind kind, Span span, AiRoutingResult routing,
-                               TenantContext tenantContext, String requestId) {
-        aiGatewayTracer.tag(span, "cache.hit", kind.tracerTag());
-        tracePublisher.publish(requestId, tenantContext, AiRequestTraceEvent.STAGE_CACHE, "hit",
-                routing.getProvider(), routing.getProviderModel(), kind.traceDetail(), null, Boolean.FALSE);
-        if (kind == CacheHitKind.EXACT) {
-            aiCacheStatsService.recordHit();
-        } else {
-            aiCacheStatsService.recordSemanticHit();
-        }
-        metricsRecorder.recordTenantCacheEvent(tenantContext.tenantId(), "hit");
-        metricsRecorder.recordCall(AiCallRecord.builder()
-                .requestId(requestId)
-                .provider(routing.getProvider())
-                .model(routing.getProviderModel())
-                .tenantId(tenantContext.tenantId())
-                .appId(tenantContext.appId())
-                .keyId(tenantContext.keyId())
-                .tokenIn(0L)
-                .tokenOut(0L)
-                // 命中没走上游，"无上游耗时"记 0，不要与真实上游延迟混进同一个分布
-                .latencyMillis(0L)
-                .status(200)
-                .cacheHit(true)
-                .build());
-        aiGatewayTracer.end(span);
-    }
-
-    /**
-     * 缓存命中类型。两类命中在"有没有打到上游"上完全一样，只在统计归属与链路文案上不同。
-     */
-    private enum CacheHitKind {
-
-        EXACT("true", "精确缓存命中"),
-        SEMANTIC("semantic", "语义缓存命中");
-
-        private final String tracerTag;
-
-        private final String traceDetail;
-
-        CacheHitKind(String tracerTag, String traceDetail) {
-            this.tracerTag = tracerTag;
-            this.traceDetail = traceDetail;
-        }
-
-        String tracerTag() {
-            return tracerTag;
-        }
-
-        String traceDetail() {
-            return traceDetail;
-        }
-    }
-
-    private Mono<String> findSemanticCached(AiRoutingResult routing, AiChatCompletionReqDTO request, TenantContext tenantContext) {
-        return Mono.fromCallable(() -> semanticCacheService.find(routing.getProvider(), routing.getProviderModel(), tenantContext.tenantId(), request))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(optional -> optional.map(Mono::just).orElseGet(Mono::empty))
-                .onErrorResume(ex -> {
-                    log.warn("semantic cache lookup failed, fallback to upstream: {}", ex.getMessage());
-                    return Mono.empty();
-                });
-    }
-
-    /**
-     * 写入响应缓存与语义缓存。
-     * <p>
-     * 缓存写失败只降级为"本次未缓存"，不能影响已经成功的响应。
-     */
-    private void writeCache(String cacheKey, String body, AiRoutingResult routing,
-                            AiChatCompletionReqDTO request, TenantContext tenantContext, String requestId) {
-        redisResponseCacheService.put(cacheKey, body, properties.getCache().getTtl())
-                .subscribe(ignored -> {
-                }, ex -> log.warn("failed to write response cache: requestId={}", requestId, ex));
-        Mono.fromRunnable(() -> semanticCacheService.put(routing.getProvider(), routing.getProviderModel(), tenantContext.tenantId(), request, body))
-                .subscribeOn(Schedulers.boundedElastic())
-                .subscribe(ignored -> {
-                }, ex -> log.warn("failed to write semantic cache: requestId={}", requestId, ex));
-        aiCacheStatsService.recordWrite();
-        metricsRecorder.recordTenantCacheEvent(tenantContext.tenantId(), "write");
     }
 
     /**
@@ -443,13 +299,8 @@ public class AiGatewayService {
                     "stream " + outcome.name().toLowerCase(), start, Boolean.TRUE);
             aiGatewayTracer.endWithError(span, new IllegalStateException("stream " + outcome.name().toLowerCase()));
         }
-        metricsRecorder.recordCall(AiCallRecord.builder()
-                .requestId(requestId)
-                .provider(servingRoute.provider())
-                .model(servingRoute.providerModel())
-                .tenantId(tenantContext.tenantId())
-                .appId(tenantContext.appId())
-                .keyId(tenantContext.keyId())
+        metricsRecorder.recordCall(AiCallRecord
+                .forRequest(requestId, tenantContext, servingRoute.provider(), servingRoute.providerModel())
                 .tokenIn(tokenIn)
                 .tokenOut(tokenOut)
                 .latencyMillis(latencyMillis)

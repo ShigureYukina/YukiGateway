@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.service;
 
+import com.nageoffer.shortlink.aigateway.service.AiCacheFacade;
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
 import com.nageoffer.shortlink.aigateway.support.ChatRequestFixtures;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
@@ -220,11 +221,16 @@ class UpstreamCallExecutorStreamFallbackBoundaryTest {
                 Mockito.mock(AiGatewayMetricsRecorder.class),
                 quotaService,
                 new UsageExtractor(),
-                Mockito.mock(AiCacheControlService.class),
-                new AiCacheKeyService(),
-                new AiCacheStatsService(),
-                Mockito.mock(RedisResponseCacheService.class),
-                Mockito.mock(SemanticCacheService.class),
+                new AiCacheFacade(
+                        Mockito.mock(AiCacheControlService.class),
+                        new AiCacheKeyService(),
+                        new AiCacheStatsService(),
+                        Mockito.mock(RedisResponseCacheService.class),
+                        Mockito.mock(SemanticCacheService.class),
+                        properties,
+                        Mockito.mock(AiGatewayTracer.class),
+                        tracePublisher,
+                        Mockito.mock(AiGatewayMetricsRecorder.class)),
                 properties,
                 Mockito.mock(AiGatewayTracer.class),
                 rateLimitHeaderService,

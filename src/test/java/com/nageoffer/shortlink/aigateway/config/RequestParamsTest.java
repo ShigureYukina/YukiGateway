@@ -1,4 +1,4 @@
-package com.nageoffer.shortlink.aigateway.controller;
+package com.nageoffer.shortlink.aigateway.config;
 
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
@@ -35,6 +35,15 @@ class RequestParamsTest {
     void shouldAcceptBooleanAndBooleanString() {
         Assertions.assertTrue(RequestParams.requireBoolean(Map.of("enabled", true), "enabled"));
         Assertions.assertFalse(RequestParams.requireBoolean(Map.of("enabled", "false"), "enabled"));
+    }
+
+    @Test
+    void shouldTrimOptionalNonBlankString() {
+        // 控制台粘贴 " claude " 必须落成 "claude"：provider 名要与枚举和 baseUrl 的键对齐
+        Assertions.assertEquals("claude",
+                RequestParams.optionalNonBlankString(Map.of("abProvider", " claude "), "abProvider"));
+        Assertions.assertNull(RequestParams.optionalNonBlankString(Map.of("abProvider", "   "), "abProvider"));
+        Assertions.assertNull(RequestParams.optionalNonBlankString(Map.of(), "abProvider"));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
+import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
@@ -87,7 +88,7 @@ public class AiChannelHealthController {
     @PostMapping("/{provider}")
     public Mono<Map<String, Object>> toggle(@PathVariable("provider") String provider,
                                             @RequestBody(required = false) Map<String, Object> request) {
-        Boolean enabled = parseEnabled(request);
+        Boolean enabled = RequestParams.optionalBooleanText(request, "enabled");
         if (enabled == null) {
             return Mono.error(new AiGatewayClientException(AiGatewayErrorCode.BAD_REQUEST,
                     "enabled 必填，且必须是布尔值（true 启用 / false 禁用）"));
@@ -211,28 +212,6 @@ public class AiChannelHealthController {
         probe.put("recovered", summary.recovered());
         probe.put("skippedByLock", summary.skippedByLock());
         return probe;
-    }
-
-    /**
-     * 接受布尔与布尔字符串两种写法：控制台表单提交过来的常常是字符串。
-     */
-    private static Boolean parseEnabled(Map<String, Object> request) {
-        if (request == null) {
-            return null;
-        }
-        Object value = request.get("enabled");
-        if (value instanceof Boolean bool) {
-            return bool;
-        }
-        if (value instanceof String text) {
-            if ("true".equalsIgnoreCase(text)) {
-                return Boolean.TRUE;
-            }
-            if ("false".equalsIgnoreCase(text)) {
-                return Boolean.FALSE;
-            }
-        }
-        return null;
     }
 
     private static String text(Object value) {

@@ -1,5 +1,6 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
+import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.governance.AiCacheStatsService;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigDomain;
@@ -44,23 +45,17 @@ public class AiCacheController {
             description = "运行时更新缓存配置；响应里的 persisted=false 表示当前实例未接持久化，仅本实例生效")
     @PostMapping("/config")
     public Mono<Map<String, Object>> update(@RequestBody Map<String, Object> requestParam) {
-        Object enabled = requestParam.get("enabled");
-        if (enabled instanceof Boolean enabledValue) {
-            properties.getCache().setEnabled(enabledValue);
+        Boolean enabled = RequestParams.optionalBoolean(requestParam, "enabled");
+        if (enabled != null) {
+            properties.getCache().setEnabled(enabled);
         }
-        Object semanticEnabled = requestParam.get("semanticCacheEnabled");
-        if (semanticEnabled instanceof Boolean semanticEnabledValue) {
-            properties.getCache().setSemanticCacheEnabled(semanticEnabledValue);
+        Boolean semanticEnabled = RequestParams.optionalBoolean(requestParam, "semanticCacheEnabled");
+        if (semanticEnabled != null) {
+            properties.getCache().setSemanticCacheEnabled(semanticEnabled);
         }
-        Object ttlSeconds = requestParam.get("ttlSeconds");
+        Long ttlSeconds = RequestParams.optionalPositiveLong(requestParam, "ttlSeconds");
         if (ttlSeconds != null) {
-            try {
-                long parsed = Long.parseLong(String.valueOf(ttlSeconds));
-                if (parsed > 0) {
-                    properties.getCache().setTtl(Duration.ofSeconds(parsed));
-                }
-            } catch (NumberFormatException ignored) {
-            }
+            properties.getCache().setTtl(Duration.ofSeconds(ttlSeconds));
         }
         return runtimeConfigPublisher.save(RuntimeConfigDomain.CACHE, config());
     }

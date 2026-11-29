@@ -1,8 +1,10 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
 import com.nageoffer.shortlink.aigateway.audit.AuditLogService;
+import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
+import com.nageoffer.shortlink.aigateway.persistence.service.ProviderCredentialService;
 import com.nageoffer.shortlink.aigateway.persistence.service.TenantConfigManagementService;
 import com.nageoffer.shortlink.aigateway.persistence.service.TenantConfigQueryService;
 import com.nageoffer.shortlink.aigateway.security.ConsoleAuthService;
@@ -34,14 +36,18 @@ public class AiTenantConfigController {
     private final TenantConfigQueryService tenantConfigQueryService;
     private final TenantConfigManagementService tenantConfigManagementService;
 
+    private final ProviderCredentialService providerCredentialService;
+
     public AiTenantConfigController(ConsoleAuthService consoleAuthService,
                                     AuditLogService auditLogService,
                                     TenantConfigQueryService tenantConfigQueryService,
-                                    TenantConfigManagementService tenantConfigManagementService) {
+                                    TenantConfigManagementService tenantConfigManagementService,
+                                    ProviderCredentialService providerCredentialService) {
         this.consoleAuthService = consoleAuthService;
         this.auditLogService = auditLogService;
         this.tenantConfigQueryService = tenantConfigQueryService;
         this.tenantConfigManagementService = tenantConfigManagementService;
+        this.providerCredentialService = providerCredentialService;
     }
 
     @Operation(summary = "查询 API Key 配置",
@@ -97,8 +103,8 @@ public class AiTenantConfigController {
     @PostMapping("/tenants")
     public Mono<Map<String, Object>> upsertTenant(@RequestBody Map<String, Object> request, ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertTenant(request)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_UPSERT", "/v1/tenant-config/tenants", true, String.valueOf(result)));
+        return audited(principal, "TENANT_UPSERT", "/v1/tenant-config/tenants",
+                tenantConfigManagementService.upsertTenant(request));
     }
 
     @Operation(summary = "新增或更新租户应用")
@@ -107,16 +113,16 @@ public class AiTenantConfigController {
                                                      @RequestBody Map<String, Object> request,
                                                      ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertTenantApp(tenantId, request)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_APP_UPSERT", "/v1/tenant-config/tenants/" + tenantId + "/apps", true, String.valueOf(result)));
+        return audited(principal, "TENANT_APP_UPSERT", "/v1/tenant-config/tenants/" + tenantId + "/apps",
+                tenantConfigManagementService.upsertTenantApp(tenantId, request));
     }
 
     @Operation(summary = "删除租户")
     @DeleteMapping("/tenants/{tenantId}")
     public Mono<Map<String, Object>> deleteTenant(@PathVariable String tenantId, ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.deleteTenant(tenantId)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_DELETE", "/v1/tenant-config/tenants/" + tenantId, true, String.valueOf(result)));
+        return audited(principal, "TENANT_DELETE", "/v1/tenant-config/tenants/" + tenantId,
+                tenantConfigManagementService.deleteTenant(tenantId));
     }
 
     @Operation(summary = "删除租户应用")
@@ -125,16 +131,16 @@ public class AiTenantConfigController {
                                                      @PathVariable String appId,
                                                      ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.deleteTenantApp(tenantId, appId)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_APP_DELETE", "/v1/tenant-config/tenants/" + tenantId + "/apps/" + appId, true, String.valueOf(result)));
+        return audited(principal, "TENANT_APP_DELETE", "/v1/tenant-config/tenants/" + tenantId + "/apps/" + appId,
+                tenantConfigManagementService.deleteTenantApp(tenantId, appId));
     }
 
     @Operation(summary = "新增或更新 API Key 配置")
     @PostMapping("/api-keys")
     public Mono<Map<String, Object>> upsertApiKey(@RequestBody Map<String, Object> request, ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertApiKey(request)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_API_KEY_UPSERT", "/v1/tenant-config/api-keys", true, String.valueOf(result)));
+        return audited(principal, "TENANT_API_KEY_UPSERT", "/v1/tenant-config/api-keys",
+                tenantConfigManagementService.upsertApiKey(request));
     }
 
     @Operation(summary = "删除 API Key 配置", description = "Key 走请求体而非 URL path；响应不再回显被删的 Key")
@@ -173,16 +179,16 @@ public class AiTenantConfigController {
                                                        @RequestBody Map<String, Object> request,
                                                        ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertModelPolicy(tenantId, request)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_MODEL_POLICY_UPSERT", "/v1/tenant-config/model-policies/" + tenantId, true, String.valueOf(result)));
+        return audited(principal, "TENANT_MODEL_POLICY_UPSERT", "/v1/tenant-config/model-policies/" + tenantId,
+                tenantConfigManagementService.upsertModelPolicy(tenantId, request));
     }
 
     @Operation(summary = "删除租户模型策略")
     @DeleteMapping("/model-policies/{tenantId}")
     public Mono<Map<String, Object>> deleteModelPolicy(@PathVariable String tenantId, ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.deleteModelPolicy(tenantId)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_MODEL_POLICY_DELETE", "/v1/tenant-config/model-policies/" + tenantId, true, String.valueOf(result)));
+        return audited(principal, "TENANT_MODEL_POLICY_DELETE", "/v1/tenant-config/model-policies/" + tenantId,
+                tenantConfigManagementService.deleteModelPolicy(tenantId));
     }
 
     @Operation(summary = "查询租户配额策略")
@@ -207,16 +213,16 @@ public class AiTenantConfigController {
                                                        @RequestBody Map<String, Object> request,
                                                        ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertQuotaPolicy(tenantId, request)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_QUOTA_POLICY_UPSERT", "/v1/tenant-config/quota-policies/" + tenantId, true, String.valueOf(result)));
+        return audited(principal, "TENANT_QUOTA_POLICY_UPSERT", "/v1/tenant-config/quota-policies/" + tenantId,
+                tenantConfigManagementService.upsertQuotaPolicy(tenantId, request));
     }
 
     @Operation(summary = "删除租户配额策略")
     @DeleteMapping("/quota-policies/{tenantId}")
     public Mono<Map<String, Object>> deleteQuotaPolicy(@PathVariable String tenantId, ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.deleteQuotaPolicy(tenantId)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "TENANT_QUOTA_POLICY_DELETE", "/v1/tenant-config/quota-policies/" + tenantId, true, String.valueOf(result)));
+        return audited(principal, "TENANT_QUOTA_POLICY_DELETE", "/v1/tenant-config/quota-policies/" + tenantId,
+                tenantConfigManagementService.deleteQuotaPolicy(tenantId));
     }
 
     @Operation(summary = "查询模型价格")
@@ -239,16 +245,16 @@ public class AiTenantConfigController {
                                                       @RequestBody Map<String, Object> request,
                                                       ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertModelPrice(model, request)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "MODEL_PRICE_UPSERT", "/v1/tenant-config/model-prices/" + model, true, String.valueOf(result)));
+        return audited(principal, "MODEL_PRICE_UPSERT", "/v1/tenant-config/model-prices/" + model,
+                tenantConfigManagementService.upsertModelPrice(model, request));
     }
 
     @Operation(summary = "删除模型价格")
     @DeleteMapping("/model-prices/{model}")
     public Mono<Map<String, Object>> deleteModelPrice(@PathVariable String model, ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.deleteModelPrice(model)
-                .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "MODEL_PRICE_DELETE", "/v1/tenant-config/model-prices/" + model, true, String.valueOf(result)));
+        return audited(principal, "MODEL_PRICE_DELETE", "/v1/tenant-config/model-prices/" + model,
+                tenantConfigManagementService.deleteModelPrice(model));
     }
 
     @Operation(summary = "查询上游凭证", description = "tenantId 为空时查询平台级凭证；API Key 只回显掩码")
@@ -257,7 +263,7 @@ public class AiTenantConfigController {
                                                         @RequestParam(name = "tenantId", required = false) String tenantId,
                                                         ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), false);
-        return tenantConfigManagementService.getProviderCredential(tenantId, provider)
+        return providerCredentialService.get(tenantId, provider)
                 .map(result -> appendCurrentUser(result, principal.username()));
     }
 
@@ -268,7 +274,7 @@ public class AiTenantConfigController {
                                                               @RequestBody Map<String, Object> request,
                                                               ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.upsertProviderCredential(tenantId, provider, request)
+        return providerCredentialService.upsert(tenantId, provider, request)
                 .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "PROVIDER_CREDENTIAL_UPSERT",
                         "/v1/tenant-config/provider-credentials/" + provider, true, String.valueOf(result)));
     }
@@ -279,7 +285,7 @@ public class AiTenantConfigController {
                                                               @RequestParam(name = "tenantId", required = false) String tenantId,
                                                               ServerWebExchange exchange) {
         ConsoleAuthService.AuthPrincipal principal = authenticateWrite(exchange.getRequest().getHeaders(), true);
-        return tenantConfigManagementService.deleteProviderCredential(tenantId, provider)
+        return providerCredentialService.delete(tenantId, provider)
                 .doOnSuccess(result -> auditLogService.record(principal.username(), principal.role(), "PROVIDER_CREDENTIAL_DELETE",
                         "/v1/tenant-config/provider-credentials/" + provider, true, String.valueOf(result)));
     }
@@ -290,6 +296,21 @@ public class AiTenantConfigController {
             consoleAuthService.assertWriteAllowed(principal);
         }
         return principal;
+    }
+
+    /**
+     * 写操作的统一审计包装。
+     * <p>
+     * 每个写端点都必须「解析委托 → 成功后记审计」，此前是 11 处手写两行链式调用，
+     * 漏一行就等于某个动作悄悄不进审计。审计内容统一记服务端返回值，不记请求体——
+     * 请求体含密钥（见 apiKey 注释）。
+     */
+    private <T> Mono<Map<String, Object>> audited(ConsoleAuthService.AuthPrincipal principal,
+                                                 String action,
+                                                 String path,
+                                                 Mono<Map<String, Object>> delegate) {
+        return delegate.doOnSuccess(result ->
+                auditLogService.record(principal.username(), principal.role(), action, path, true, String.valueOf(result)));
     }
 
     private Map<String, Object> appendCurrentUser(Map<String, Object> result, String username) {

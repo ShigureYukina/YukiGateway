@@ -2,6 +2,7 @@ package com.nageoffer.shortlink.aigateway.routing;
 
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayRoutingProperties;
+import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayErrorCode;
 import com.nageoffer.shortlink.aigateway.upstream.OutboundUrlValidator;
@@ -116,95 +117,61 @@ public class ProviderRoutingService {
     }
 
     public Map<String, Object> updateRoutingConfig(Map<String, Object> requestParam) {
-        Object defaultProvider = requestParam.get("defaultProvider");
-        if (defaultProvider instanceof String defaultProviderValue && StringUtils.hasText(defaultProviderValue)) {
-            properties.getUpstream().setDefaultProvider(defaultProviderValue.trim());
+        String defaultProvider = RequestParams.optionalNonBlankString(requestParam, "defaultProvider");
+        if (defaultProvider != null) {
+            properties.getUpstream().setDefaultProvider(defaultProvider);
         }
 
-        Object fallbackEnabled = requestParam.get("fallbackEnabled");
-        if (fallbackEnabled instanceof Boolean fallbackEnabledValue) {
-            properties.getRouting().setFallbackEnabled(fallbackEnabledValue);
+        Boolean fallbackEnabled = RequestParams.optionalBoolean(requestParam, "fallbackEnabled");
+        if (fallbackEnabled != null) {
+            properties.getRouting().setFallbackEnabled(fallbackEnabled);
         }
 
-        Object providerPriority = requestParam.get("providerPriority");
-        if (providerPriority instanceof List<?> listValue) {
-            List<String> normalized = listValue.stream()
-                    .map(String::valueOf)
-                    .map(String::trim)
-                    .filter(StringUtils::hasText)
-                    .distinct()
-                    .toList();
-            if (!normalized.isEmpty()) {
-                properties.getRouting().setProviderPriority(normalized);
-            }
+        List<String> providerPriority = RequestParams.optionalStringList(requestParam, "providerPriority");
+        if (providerPriority != null && !providerPriority.isEmpty()) {
+            properties.getRouting().setProviderPriority(providerPriority);
         }
 
-        Object abEnabled = requestParam.get("abEnabled");
-        if (abEnabled instanceof Boolean abEnabledValue) {
-            properties.getRouting().setAbEnabled(abEnabledValue);
+        Boolean abEnabled = RequestParams.optionalBoolean(requestParam, "abEnabled");
+        if (abEnabled != null) {
+            properties.getRouting().setAbEnabled(abEnabled);
         }
-        Object abProvider = requestParam.get("abProvider");
-        if (abProvider instanceof String abProviderValue && StringUtils.hasText(abProviderValue)) {
-            properties.getRouting().setAbProvider(abProviderValue.trim());
+        String abProvider = RequestParams.optionalNonBlankString(requestParam, "abProvider");
+        if (abProvider != null) {
+            properties.getRouting().setAbProvider(abProvider);
         }
-        Object abPercentage = requestParam.get("abPercentage");
+        Long abPercentage = RequestParams.optionalLong(requestParam, "abPercentage");
         if (abPercentage != null) {
-            try {
-                int parsed = Integer.parseInt(String.valueOf(abPercentage));
-                if (parsed < 0) {
-                    parsed = 0;
-                }
-                if (parsed > 100) {
-                    parsed = 100;
-                }
-                properties.getRouting().setAbPercentage(parsed);
-            } catch (NumberFormatException ignored) {
-            }
+            // 百分比是有界量：越界值一旦落进内存，A/B 分流会算出负数或超过 100% 的命中区间
+            properties.getRouting().setAbPercentage((int) Math.max(0, Math.min(100, abPercentage)));
         }
 
-        Object dynamicRoutingEnabled = requestParam.get("dynamicRoutingEnabled");
-        if (dynamicRoutingEnabled instanceof Boolean dynamicRoutingEnabledValue) {
-            properties.getRouting().setDynamicRoutingEnabled(dynamicRoutingEnabledValue);
+        Boolean dynamicRoutingEnabled = RequestParams.optionalBoolean(requestParam, "dynamicRoutingEnabled");
+        if (dynamicRoutingEnabled != null) {
+            properties.getRouting().setDynamicRoutingEnabled(dynamicRoutingEnabled);
         }
 
-        Object routingStrategy = requestParam.get("routingStrategy");
-        if (routingStrategy instanceof String routingStrategyValue && StringUtils.hasText(routingStrategyValue)) {
+        String routingStrategy = RequestParams.optionalNonBlankString(requestParam, "routingStrategy");
+        if (routingStrategy != null) {
             try {
                 properties.getRouting().setRoutingStrategy(AiGatewayRoutingProperties.RoutingStrategy.valueOf(
-                        routingStrategyValue.trim().replace('-', '_').toUpperCase()
+                        routingStrategy.trim().replace('-', '_').toUpperCase()
                 ));
             } catch (IllegalArgumentException ignored) {
+                // 不认识的枚举名：保留原值，让 GET /routing/config 把库里的脏值原样暴露出来
             }
         }
 
-        Object providerBaseUrl = requestParam.get("providerBaseUrl");
-        if (providerBaseUrl instanceof Map<?, ?> mapValue) {
-            Map<String, String> normalizedMap = new java.util.LinkedHashMap<>();
-            mapValue.forEach((k, v) -> {
-                String key = String.valueOf(k).trim();
-                String value = v == null ? "" : String.valueOf(v).trim();
-                if (StringUtils.hasText(key) && StringUtils.hasText(value)) {
-                    normalizedMap.put(key, value);
-                }
-            });
-            if (!normalizedMap.isEmpty()) {
-                // 先校验再落内存：这里是持久化型 SSRF 的写入口（见 requireSafeFor）
-                requireSafeFor(normalizedMap);
-                properties.getUpstream().setProviderBaseUrl(normalizedMap);
-            }
+        Map<String, String> providerBaseUrl = RequestParams.optionalNonBlankMap(requestParam, "providerBaseUrl");
+        if (providerBaseUrl != null && !providerBaseUrl.isEmpty()) {
+            // 先校验再落内存：这里是持久化型 SSRF 的写入口（见 requireSafeFor）
+            requireSafeFor(providerBaseUrl);
+            properties.getUpstream().setProviderBaseUrl(providerBaseUrl);
         }
 
-        Object modelAlias = requestParam.get("modelAlias");
-        if (modelAlias instanceof Map<?, ?> mapValue) {
-            Map<String, String> normalizedMap = new java.util.LinkedHashMap<>();
-            mapValue.forEach((k, v) -> {
-                String key = String.valueOf(k).trim();
-                String value = v == null ? "" : String.valueOf(v).trim();
-                if (StringUtils.hasText(key) && StringUtils.hasText(value)) {
-                    normalizedMap.put(key, value);
-                }
-            });
-            properties.getUpstream().setModelAlias(normalizedMap);
+        Map<String, String> modelAlias = RequestParams.optionalNonBlankMap(requestParam, "modelAlias");
+        if (modelAlias != null) {
+            properties.getUpstream().setModelAlias(modelAlias);
         }
 
         return routingConfig();
