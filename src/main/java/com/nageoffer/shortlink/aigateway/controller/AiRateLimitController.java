@@ -1,10 +1,10 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
-import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.governance.RedisTokenQuotaService;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigDomain;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigPublisher;
+import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigSupport;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,31 +58,9 @@ public class AiRateLimitController {
             description = "运行时更新 enabled/default quotas/min reserve/keyDimensions；响应里的 persisted=false 表示仅本实例生效")
     @PostMapping("/config")
     public Mono<Map<String, Object>> update(@RequestBody Map<String, Object> requestParam) {
-        Boolean enabled = RequestParams.optionalBoolean(requestParam, "enabled");
-        if (enabled != null) {
-            properties.getRateLimit().setEnabled(enabled);
-        }
-
-        Long minuteQuota = RequestParams.optionalPositiveLong(requestParam, "defaultTokenQuotaPerMinute");
-        if (minuteQuota != null) {
-            properties.getRateLimit().setDefaultTokenQuotaPerMinute(minuteQuota);
-        }
-
-        Long dayQuota = RequestParams.optionalPositiveLong(requestParam, "defaultTokenQuotaPerDay");
-        if (dayQuota != null) {
-            properties.getRateLimit().setDefaultTokenQuotaPerDay(dayQuota);
-        }
-
-        Long minTokenReserve = RequestParams.optionalPositiveLong(requestParam, "minTokenReserve");
-        if (minTokenReserve != null) {
-            properties.getRateLimit().setMinTokenReserve(minTokenReserve);
-        }
-
-        List<String> keyDimensions = RequestParams.optionalStringList(requestParam, "keyDimensions");
-        if (keyDimensions != null && !keyDimensions.isEmpty()) {
-            properties.getRateLimit().setKeyDimensions(keyDimensions);
-        }
-
+        // 与落库快照共用同一套解析：此前这里漏了 quotaRetryAfterSeconds，
+        // 控制台改不进去，跨实例同步过来的值却能生效，两条路径语义不一致。
+        RuntimeConfigSupport.applyRequest(RuntimeConfigDomain.RATE_LIMIT, properties, requestParam);
         return runtimeConfigPublisher.save(RuntimeConfigDomain.RATE_LIMIT, config());
     }
 

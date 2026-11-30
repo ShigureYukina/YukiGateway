@@ -6,10 +6,12 @@ import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 六个配置域的 extract / apply：{@code AiGatewayProperties} ⇄ JSON 友好的 Map。
@@ -60,6 +62,19 @@ public final class RuntimeConfigSupport {
         apply(domain, properties, values, securityForceEnabled());
     }
 
+    /**
+     * 控制台写请求的唯一入口：请求体直接按域应用到内存。
+     * <p>
+     * 与 {@link #apply} 共用同一套字段解析与边界钳制，所以「控制台能改什么」与
+     * 「落库快照能还原什么」不可能再各写一份而逐渐错开——此前 {@code AiCacheController}
+     * 能改 3 个字段、快照能还原 6 个，{@code AiRateLimitController} 则漏了 {@code quotaRetryAfterSeconds}。
+     * <p>
+     * 缺键语义与 {@link #apply} 一致：本次不改该字段，而不是设成默认值。
+     */
+    public static void applyRequest(RuntimeConfigDomain domain, AiGatewayProperties properties, Map<String, Object> request) {
+        apply(domain, properties, request, securityForceEnabled());
+    }
+
     static void apply(RuntimeConfigDomain domain,
                       AiGatewayProperties properties,
                       Map<String, Object> values,
@@ -98,6 +113,8 @@ public final class RuntimeConfigSupport {
         values.put("routingStrategy", routing.getRoutingStrategy().name());
         // 通道组 / 模型绑定刻意不进来：它们的真源是 provider_group 系列表（ProviderGroupService），
         // 塞进配置域会出现"两个真源互相覆盖"。
+        // defaultProvider 刻意不进来：它属于部署期拓扑（与 providerCredentials、providerChatPath 同列），
+        // 落库会让「控制台改一次」覆盖掉所有实例的部署配置。见 AiRoutingController#update 的注释。
         values.put("providerBaseUrl", new LinkedHashMap<>(properties.getUpstream().getProviderBaseUrl()));
         values.put("modelAlias", new LinkedHashMap<>(properties.getUpstream().getModelAlias()));
     }
@@ -132,7 +149,8 @@ public final class RuntimeConfigSupport {
         String routingStrategy = asString(values.get("routingStrategy"));
         if (routingStrategy != null) {
             try {
-                routing.setRoutingStrategy(AiGatewayRoutingProperties.RoutingStrategy.valueOf(routingStrategy.trim().toUpperCase()));
+                routing.setRoutingStrategy(AiGatewayRoutingProperties.RoutingStrategy.valueOf(
+                        routingStrategy.trim().replace('-', '_').toUpperCase()));
             } catch (IllegalArgumentException ignored) {
                 // 库里存了不认识的枚举名：保留 yml 值，比让整次加载失败好；运维能通过 GET 看到库里到底存了什么
             }
@@ -329,29 +347,55 @@ public final class RuntimeConfigSupport {
         return null;
     }
 
+    /**
+     * 数字或可解析的字符串。控制台表单提交过来的是字符串，库里存的是数字，
+     * 两条路径必须都能认——否则同一个值从控制台改得进、从库里加载不回来。
+     */
     private static Long asLong(Object value) {
-        return value instanceof Number number ? number.longValue() : null;
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Long.parseLong(text.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private static Integer asInteger(Object value) {
-        return value instanceof Number number ? number.intValue() : null;
+        Long parsed = asLong(value);
+        return parsed == null ? null : parsed.intValue();
     }
 
     private static Double asDouble(Object value) {
         return value instanceof Number number ? number.doubleValue() : null;
     }
 
+    /**
+     * 列表或集合，逐项 trim、丢空串、去重。
+     * <p>
+     * 与 {@code RequestParams.optionalStringList} 口径一致：控制台发来的 {@code ["openai", " claude "]}
+     * 与库里的 {@code ["openai","claude"]} 落到内存里必须是一样的。
+     */
     private static List<String> asStringList(Object value) {
-        if (!(value instanceof List<?> list)) {
+        Collection<?> raw = value instanceof Collection<?> collection ? collection : null;
+        if (raw == null) {
             return null;
         }
-        List<String> result = new ArrayList<>(list.size());
-        for (Object each : list) {
-            if (each != null) {
-                result.add(String.valueOf(each));
+        Set<String> result = new LinkedHashSet<>();
+        for (Object each : raw) {
+            if (each == null) {
+                continue;
+            }
+            String text = String.valueOf(each).trim();
+            if (!text.isEmpty()) {
+                result.add(text);
             }
         }
-        return result;
+        return new ArrayList<>(result);
     }
 
     private static Map<String, String> asStringMap(Object value) {
@@ -361,8 +405,14 @@ public final class RuntimeConfigSupport {
         }
         Map<String, String> result = new LinkedHashMap<>();
         raw.forEach((key, each) -> {
-            if (key != null && each != null) {
-                result.put(key, String.valueOf(each));
+            if (key == null || each == null) {
+                return;
+            }
+            String entryKey = String.valueOf(key).trim();
+            String entryValue = String.valueOf(each).trim();
+            // 空值的条目直接丢弃：providerBaseUrl 里放一个空串等于把该渠道指向当前主机
+            if (!entryKey.isEmpty() && !entryValue.isEmpty()) {
+                result.put(entryKey, entryValue);
             }
         });
         return result;

@@ -1,10 +1,10 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
-import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.governance.AiCacheStatsService;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigDomain;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigPublisher;
+import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigSupport;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
-import java.time.Duration;
 import java.util.Map;
 
 @RestController
@@ -45,18 +44,9 @@ public class AiCacheController {
             description = "运行时更新缓存配置；响应里的 persisted=false 表示当前实例未接持久化，仅本实例生效")
     @PostMapping("/config")
     public Mono<Map<String, Object>> update(@RequestBody Map<String, Object> requestParam) {
-        Boolean enabled = RequestParams.optionalBoolean(requestParam, "enabled");
-        if (enabled != null) {
-            properties.getCache().setEnabled(enabled);
-        }
-        Boolean semanticEnabled = RequestParams.optionalBoolean(requestParam, "semanticCacheEnabled");
-        if (semanticEnabled != null) {
-            properties.getCache().setSemanticCacheEnabled(semanticEnabled);
-        }
-        Long ttlSeconds = RequestParams.optionalPositiveLong(requestParam, "ttlSeconds");
-        if (ttlSeconds != null) {
-            properties.getCache().setTtl(Duration.ofSeconds(ttlSeconds));
-        }
+        // 字段解析与边界钳制只在 RuntimeConfigSupport 里做一份：控制台能改的字段，
+        // 必须与落库快照能还原的字段是同一批，否则重启后配置会悄悄退回旧值。
+        RuntimeConfigSupport.applyRequest(RuntimeConfigDomain.CACHE, properties, requestParam);
         return runtimeConfigPublisher.save(RuntimeConfigDomain.CACHE, config());
     }
 

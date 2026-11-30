@@ -53,8 +53,6 @@ class NonCoreFeatureSwitchContractTest {
             Assertions.assertFalse(p.getRouting().isAbEnabled(), "A/B 分流默认关");
             Assertions.assertFalse(p.getTenant().getPersistence().isEnabled(), "数据库持久化默认关");
             Assertions.assertFalse(p.getUpstream().getKeyPoolSync().isEnabled(), "跨实例 Key 池同步默认关");
-            Assertions.assertFalse(p.getRouting().getGroups().isEnabled(), "通道组在线管理端点默认关");
-            Assertions.assertFalse(p.getSync().isManualTriggerEnabled(), "同步手动触发端点默认关");
             Assertions.assertFalse(p.getSafety().isSandboxEnabled(), "安全规则沙箱端点默认关");
         });
     }
@@ -92,10 +90,6 @@ class NonCoreFeatureSwitchContractTest {
                 p -> p.getSync().getModel().isEnabled());
         bindAndCheck("short-link.ai-gateway.runtime-config.enabled", false,
                 p -> p.getRuntimeConfig().isEnabled());
-        bindAndCheck("short-link.ai-gateway.routing.groups.enabled", false,
-                p -> p.getRouting().getGroups().isEnabled());
-        bindAndCheck("short-link.ai-gateway.sync.manual-trigger-enabled", false,
-                p -> p.getSync().isManualTriggerEnabled());
         bindAndCheck("short-link.ai-gateway.safety.sandbox-enabled", false,
                 p -> p.getSafety().isSandboxEnabled());
         bindAndCheck("short-link.ai-gateway.sync.scheduled-enabled", false,

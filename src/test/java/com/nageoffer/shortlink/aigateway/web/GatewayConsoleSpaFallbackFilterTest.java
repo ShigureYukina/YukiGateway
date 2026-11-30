@@ -112,11 +112,11 @@ class GatewayConsoleSpaFallbackFilterTest {
     @Test
     void shouldNotTouchManagementApiEvenWithDotsInPath() {
         MockServerWebExchange exchange = MockServerWebExchange.from(
-                MockServerHttpRequest.get("/v1/tenant-config/tenants/a.b").build());
+                MockServerHttpRequest.get("/v1/audit/logs/a.b").build());
 
         filter.filter(exchange, capturingChain()).block();
 
-        Assertions.assertEquals("/v1/tenant-config/tenants/a.b", forwardedPath(),
+        Assertions.assertEquals("/v1/audit/logs/a.b", forwardedPath(),
                 "只有 /gateway-console 前缀才归本过滤器管");
     }
 }

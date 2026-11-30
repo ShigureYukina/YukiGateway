@@ -1,9 +1,9 @@
 package com.nageoffer.shortlink.aigateway.controller;
 
-import com.nageoffer.shortlink.aigateway.config.RequestParams;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigDomain;
 import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigPublisher;
+import com.nageoffer.shortlink.aigateway.runtime.RuntimeConfigSupport;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,9 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 @RestController
 @RequestMapping("/v1/safety")
@@ -37,38 +35,11 @@ public class AiSafetyController {
             description = "运行时更新 enabled/outputStrategy/blockedWords 等；响应里的 persisted=false 表示仅本实例生效")
     @PostMapping("/config")
     public Mono<Map<String, Object>> update(@RequestBody Map<String, Object> requestParam) {
-        Boolean enabled = RequestParams.optionalBoolean(requestParam, "enabled");
-        if (enabled != null) {
-            properties.getSafety().setEnabled(enabled);
-        }
-        String inputStrategy = RequestParams.optionalString(requestParam, "inputStrategy");
-        if (inputStrategy != null) {
-            properties.getSafety().setInputStrategy(inputStrategy);
-        }
-        String outputStrategy = RequestParams.optionalString(requestParam, "outputStrategy");
-        if (outputStrategy != null) {
-            properties.getSafety().setOutputStrategy(outputStrategy);
-        }
-        Set<String> blockedWords = RequestParams.optionalStringSet(requestParam, "blockedWords");
-        if (blockedWords != null) {
-            properties.getSafety().setBlockedWords(blockedWords);
-        }
-        List<String> promptInjectionPatterns = RequestParams.optionalStringList(requestParam, "promptInjectionPatterns");
-        if (promptInjectionPatterns != null) {
-            properties.getSafety().setPromptInjectionPatterns(promptInjectionPatterns);
-        }
-        List<String> piiPatterns = RequestParams.optionalStringList(requestParam, "piiPatterns");
-        if (piiPatterns != null) {
-            properties.getSafety().setPiiPatterns(piiPatterns);
-        }
-        String redactMask = RequestParams.optionalNonBlankString(requestParam, "redactMask");
-        if (redactMask != null) {
-            properties.getSafety().setRedactMask(redactMask);
-        }
+        // 与落库快照共用同一套字段解析：此前这里漏了 redactMask 之外的若干字段，
+        // 控制台改得进、重启后却随快照一起消失。
+        RuntimeConfigSupport.applyRequest(RuntimeConfigDomain.SAFETY, properties, requestParam);
         return runtimeConfigPublisher.save(RuntimeConfigDomain.SAFETY, current());
     }
-
-    @Operation(summary = "查询安全配置", description = "获取当前安全策略配置")
     @GetMapping("/config")
     public Map<String, Object> current() {
         return Map.of(

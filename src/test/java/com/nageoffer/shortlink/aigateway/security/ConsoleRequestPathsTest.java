@@ -23,7 +23,7 @@ class ConsoleRequestPathsTest {
     void shouldNotTreatManagementPathsAsDataPlane() {
         assertFalse(ConsoleRequestPaths.isDataPlane("/v1/providers/models"));
         assertFalse(ConsoleRequestPaths.isDataPlane("/v1/observability/models/gpt-4o"));
-        assertFalse(ConsoleRequestPaths.isDataPlane("/v1/tenant-config/api-keys/sk-demo"));
+        assertFalse(ConsoleRequestPaths.isDataPlane("/v1/audit/logs?limit=1"));
     }
 
     @Test

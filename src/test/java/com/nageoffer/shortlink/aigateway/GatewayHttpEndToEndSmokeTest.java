@@ -178,7 +178,7 @@ class GatewayHttpEndToEndSmokeTest {
     @Test
     void shouldRejectUnauthenticatedConsoleRequestWith401() {
         EntityExchangeResult<String> result = webTestClient.get()
-                .uri("/v1/tenant-config/tenants")
+                .uri("/v1/audit/logs?limit=1")
                 .exchange()
                 .expectStatus().isUnauthorized()
                 .expectBody(String.class)

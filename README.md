@@ -119,13 +119,13 @@ flowchart LR
 | --- | --- |
 | [docs/setup.md](docs/setup.md) | 启动、依赖降级矩阵、MySQL/Flyway 接入、prod 部署与 SSRF 残余风险 |
 | [docs/api-usage.md](docs/api-usage.md) | 数据面 curl 示例、上游凭证管理、控制台令牌获取 |
-| [docs/capabilities.md](docs/capabilities.md) | 能力一览与代码位置对照（类名 + 方法名 + 行号） |
+| [docs/capabilities.md](docs/capabilities.md) | 能力一览与代码位置对照（类名 + 方法名，不含行号） |
 | [docs/operations.md](docs/operations.md) | 指标、健康检查、响应头、错误体、告警与排障入口 |
 | [docs/testing.md](docs/testing.md) | 构建命令、快档 / 全量档分工、Testcontainers 用法 |
 | [docs/observability/README.md](docs/observability/README.md) | 指标契约与看板 |
 
 端点级清单、压测原始数据、测试要点索引与开发日志保留在本地工作区，不随仓库分发
-（仓库只发布可运行代码与运行它所需的说明）。
+（仓库只发布可运行代码与运行它所需的说明）。本地工作区的文档入口是 `docs/README.md`。
 
 ---
 

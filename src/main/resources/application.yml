@@ -227,10 +227,6 @@ short-link:
           output-per1k: 15
     routing:
       fallback-enabled: false
-      # 通道组在线管理端点 /v1/routing/groups/**，默认关闭。
-      # 关掉不影响 yml 与 DB 里的组定义，只关掉在线增删改的入口。
-      groups:
-        enabled: ${AI_GATEWAY_ROUTING_GROUPS_ENABLED:false}
       provider-priority: [openai, claude]
       ab-enabled: false
       ab-provider: claude
@@ -260,9 +256,6 @@ short-link:
       # 定时同步总开关：关掉后 GatewaySyncScheduler 整个不注册。
       # 两个子开关都关时也会自动不注册（判的是条件表达式），不用两处都写。
       scheduled-enabled: ${AI_GATEWAY_SYNC_SCHEDULED_ENABLED:true}
-      # 手动触发端点 POST /v1/sync/prices|models|all，默认关闭。
-      # 这三个会主动出网，暴露出去等于给匿名者一个出网跳板；定时同步不受影响。
-      manual-trigger-enabled: ${AI_GATEWAY_SYNC_MANUAL_TRIGGER_ENABLED:false}
       price:
         enabled: ${AI_GATEWAY_SYNC_PRICE_ENABLED:true}
         url: https://models.dev/api.json
@@ -281,7 +274,7 @@ short-link:
       poll-initial-delay: PT10S
     probe:
       # 主动探测：定时探活各渠道，连续失败自动禁用、恢复后自动放回候选集。
-      # 关掉之后渠道禁用状态只能靠管理接口手工维护（/v1/routing/channels/health）。
+      # 关掉之后渠道禁用状态只能靠配置文件手工维护（管理端点已移除）。
       enabled: ${AI_GATEWAY_PROBE_ENABLED:true}
       # interval / initial-delay 由 @Scheduled 直接读，必须是 ISO-8601（PT5M）。
       # 写成 5m 会让启动直接失败 —— 本项目已在 GatewaySyncScheduler 上踩过一次。

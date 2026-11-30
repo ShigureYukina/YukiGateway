@@ -1,10 +1,7 @@
 package com.nageoffer.shortlink.aigateway.config;
 
-import com.nageoffer.shortlink.aigateway.controller.AiProviderGroupController;
 import com.nageoffer.shortlink.aigateway.controller.AiSafetySandboxController;
 import com.nageoffer.shortlink.aigateway.controller.AiSyncController;
-import com.nageoffer.shortlink.aigateway.controller.AiSyncTriggerController;
-import com.nageoffer.shortlink.aigateway.routing.ProviderGroupService;
 import com.nageoffer.shortlink.aigateway.sync.ModelCatalogSyncService;
 import com.nageoffer.shortlink.aigateway.sync.ModelPriceSyncService;
 import org.junit.jupiter.api.Assertions;
@@ -22,15 +19,15 @@ import org.springframework.context.annotation.Configuration;
  * {@code @RequestMapping} 处理方法上<b>不生效</b>——它是 Bean 级条件，处理器方法不经过条件求值。
  * 本项目在 {@code AiSyncController} 上踩过这个坑：三个 POST 挂了注解，测试里照样能通。
  * <p>
- * <b>为什么不用 {@code @SpringBootTest}</b>：那就得起完整 Web 容器，三个开关三种组合要三套上下文。
+ * <b>为什么不用 {@code @SpringBootTest}</b>：那就得起完整 Web 容器，开关三种组合要三套上下文。
  * 这里直接把控制器类当成配置类注册进 {@code ApplicationContextRunner}，
  * 条件照样会被 {@code ConditionEvaluator} 求值，毫秒级出结果。
+ * <p>
+ * 通道组与运行时配置两个控制器已随控制面精简删除（见 {@code docs/NOW.md}），
+ * 对应的开关断言一并移除；{@code sync.manual-trigger-enabled} 不再是「端点是否注册」的开关，
+ * 但仍保留在 {@code NonCoreFeatureSwitchContractTest} 的绑定断言里。
  */
 class NonCoreEndpointSwitchTest {
-
-    private static final String GROUPS_SWITCH = "short-link.ai-gateway.routing.groups.enabled";
-
-    private static final String SYNC_TRIGGER_SWITCH = "short-link.ai-gateway.sync.manual-trigger-enabled";
 
     private static final String SANDBOX_SWITCH = "short-link.ai-gateway.safety.sandbox-enabled";
 
@@ -46,39 +43,8 @@ class NonCoreEndpointSwitchTest {
         return new ApplicationContextRunner()
                 .withUserConfiguration(PropertiesOnly.class, controller)
                 // 控制器构造依赖，全部打桩，本类只关心「这个 Bean 在不在」
-                .withBean(ProviderGroupService.class, () -> Mockito.mock(ProviderGroupService.class))
                 .withBean(ModelPriceSyncService.class, () -> Mockito.mock(ModelPriceSyncService.class))
                 .withBean(ModelCatalogSyncService.class, () -> Mockito.mock(ModelCatalogSyncService.class));
-    }
-
-    @Test
-    void channelGroupEndpointsAreAbsentByDefault() {
-        runnerFor(AiProviderGroupController.class).run(context ->
-                Assertions.assertEquals(0, context.getBeanNamesForType(AiProviderGroupController.class).length,
-                        "通道组管理端点默认不注册，否则 7 个写端点（含删组、解绑）裸奔"));
-    }
-
-    @Test
-    void channelGroupEndpointsAppearWhenSwitchOn() {
-        runnerFor(AiProviderGroupController.class)
-                .withPropertyValues(GROUPS_SWITCH + "=true")
-                .run(context -> Assertions.assertEquals(1,
-                        context.getBeanNamesForType(AiProviderGroupController.class).length));
-    }
-
-    @Test
-    void syncTriggerEndpointsAreAbsentByDefault() {
-        runnerFor(AiSyncTriggerController.class).run(context ->
-                Assertions.assertEquals(0, context.getBeanNamesForType(AiSyncTriggerController.class).length,
-                        "三个手动触发端点会主动出网，默认必须不注册"));
-    }
-
-    @Test
-    void syncTriggerEndpointsAppearWhenSwitchOn() {
-        runnerFor(AiSyncTriggerController.class)
-                .withPropertyValues(SYNC_TRIGGER_SWITCH + "=true")
-                .run(context -> Assertions.assertEquals(1,
-                        context.getBeanNamesForType(AiSyncTriggerController.class).length));
     }
 
     /**
@@ -93,7 +59,7 @@ class NonCoreEndpointSwitchTest {
                 Assertions.assertEquals(1, context.getBeanNamesForType(AiSyncController.class).length,
                         "/v1/sync/status 是只读观测，必须无条件注册"));
         runnerFor(AiSyncController.class)
-                .withPropertyValues(SYNC_TRIGGER_SWITCH + "=false")
+                .withPropertyValues("short-link.ai-gateway.sync.manual-trigger-enabled=false")
                 .run(context -> Assertions.assertEquals(1,
                         context.getBeanNamesForType(AiSyncController.class).length));
     }

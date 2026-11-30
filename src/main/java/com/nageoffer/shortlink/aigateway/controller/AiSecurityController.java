@@ -100,19 +100,15 @@ public class AiSecurityController {
         ConsoleAuthService.AuthPrincipal principal = consoleAuthService.authenticate(headers);
         consoleAuthService.assertWriteAllowed(principal);
 
+        // 强制开启是本实例的部署约束，必须在写入口显式拒绝——静默忽略会让操作者
+        // 以为已经关掉了鉴权，直到下一次重启才发现。
         Boolean enabled = RequestParams.optionalBoolean(requestParam, "enabled");
-        if (enabled != null) {
-            if (!enabled && RuntimeConfigSupport.securityForceEnabled()) {
-                throw new AiGatewayClientException(AiGatewayErrorCode.BAD_REQUEST,
-                        "本实例的安全开关被 " + RuntimeConfigSupport.SECURITY_FORCE_ENABLED_KEY
-                                + " 强制开启，拒绝关闭；请先移除该环境变量或系统属性");
-            }
-            properties.getSecurity().setEnabled(enabled);
+        if (Boolean.FALSE.equals(enabled) && RuntimeConfigSupport.securityForceEnabled()) {
+            throw new AiGatewayClientException(AiGatewayErrorCode.BAD_REQUEST,
+                    "本实例的安全开关被 " + RuntimeConfigSupport.SECURITY_FORCE_ENABLED_KEY
+                            + " 强制开启，拒绝关闭；请先移除该环境变量或系统属性");
         }
-        List<String> writeRoles = RequestParams.optionalStringList(requestParam, "writeRoles");
-        if (writeRoles != null && !writeRoles.isEmpty()) {
-            properties.getSecurity().setWriteRoles(writeRoles);
-        }
+        RuntimeConfigSupport.applyRequest(RuntimeConfigDomain.SECURITY, properties, requestParam);
 
         auditLogService.record(principal.username(), principal.role(), "SECURITY_UPDATE", "/v1/security/config", true, "更新安全配置");
         return runtimeConfigPublisher.save(RuntimeConfigDomain.SECURITY, config(principal));

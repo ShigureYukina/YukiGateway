@@ -66,21 +66,6 @@ public class AiGatewayRoutingProperties {
     private Map<String, String> modelGroups = new LinkedHashMap<>();
 
     /**
-     * 通道组管理端点开关：控制 {@code /v1/routing/groups/**} 这 7 个写端点是否注册。
-     * <p>
-     * 默认关闭。通道组是可选增强，不配也能按 {@link #providerPriority} 正常路由；
-     * yml 里写好的组定义不受影响，仍然会被加载。关掉的只是「在线增删改组」的入口。
-     */
-    @Valid
-    private Groups groups = new Groups();
-
-    @Data
-    public static class Groups {
-
-        private boolean enabled = false;
-    }
-
-    /**
      * 通道组配置：一组互为备份的 provider + 组内负载均衡策略。
      */
     @Data
