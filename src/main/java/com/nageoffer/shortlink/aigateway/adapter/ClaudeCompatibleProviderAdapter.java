@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
+import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import com.nageoffer.shortlink.aigateway.governance.ContentTextExtractor;
 import com.nageoffer.shortlink.aigateway.protocol.anthropic.AnthropicProtocolCodec;
 import org.springframework.stereotype.Component;
@@ -249,37 +250,39 @@ public class ClaudeCompatibleProviderAdapter implements ProviderAdapter {
         return chunk.toJSONString();
     }
 
-    private SplitMessages splitMessages(List<Map<String, Object>> messages) {
+    private SplitMessages splitMessages(List<AiCanonicalMessage> messages) {
         List<String> systemBlocks = new ArrayList<>();
         List<Map<String, Object>> converted = new ArrayList<>();
         if (messages == null) {
             return new SplitMessages(systemBlocks, converted);
         }
-        for (Map<String, Object> message : messages) {
+        for (AiCanonicalMessage message : messages) {
             if (message == null) {
                 continue;
             }
-            String role = message.get("role") == null ? "" : String.valueOf(message.get("role"));
+            // 展开一次：显式字段 + raw 透传，后续按 Map 视图处理，与拆分逻辑解耦。
+            Map<String, Object> fields = message.toMap();
+            String role = message.getRole() == null ? "" : message.getRole();
             if ("system".equalsIgnoreCase(role)) {
-                String text = ContentTextExtractor.text(message.get("content"));
+                String text = ContentTextExtractor.text(message.getContent());
                 if (StringUtils.hasText(text)) {
                     systemBlocks.add(text);
                 }
                 continue;
             }
             if ("tool".equalsIgnoreCase(role)) {
-                converted.add(toolResultMessage(message));
+                converted.add(toolResultMessage(fields));
                 continue;
             }
             if ("assistant".equalsIgnoreCase(role)
-                    && message.get(AnthropicProtocolCodec.FIELD_TOOL_CALLS) instanceof List<?> toolCalls
+                    && fields.get(AnthropicProtocolCodec.FIELD_TOOL_CALLS) instanceof List<?> toolCalls
                     && !toolCalls.isEmpty()) {
-                converted.add(assistantToolCallMessage(message, toolCalls));
+                converted.add(assistantToolCallMessage(fields, toolCalls));
                 continue;
             }
             Map<String, Object> simple = new LinkedHashMap<>();
             simple.put("role", role);
-            simple.put("content", message.get("content"));
+            simple.put("content", message.getContent());
             converted.add(simple);
         }
         return new SplitMessages(systemBlocks, converted);

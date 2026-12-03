@@ -1,11 +1,14 @@
 package com.nageoffer.shortlink.aigateway.adapter;
 
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
+import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -26,7 +29,7 @@ public class OpenAiCompatibleProviderAdapter implements ProviderAdapter {
     public Object toUpstreamRequest(AiCanonicalChatRequest request) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", request.getProviderModel());
-        payload.put("messages", request.getMessages());
+        payload.put("messages", toUpstreamMessages(request.getMessages()));
         payload.put("stream", request.getStream());
         if (request.getTemperature() != null) {
             payload.put("temperature", request.getTemperature());
@@ -45,6 +48,25 @@ public class OpenAiCompatibleProviderAdapter implements ProviderAdapter {
             payload.put("stream_options", streamOptions(payload.get("stream_options")));
         }
         return payload;
+    }
+
+    /**
+     * 强类型消息展开回上游 Map 结构。
+     * <p>
+     * 显式建模的字段由 {@link AiCanonicalMessage#toMap()} 写出，未建模字段从 {@code raw}
+     * 补齐，因此「透传为主」的上游语义与强类型化之前完全一致。
+     */
+    private List<Map<String, Object>> toUpstreamMessages(List<AiCanonicalMessage> messages) {
+        if (messages == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> upstream = new ArrayList<>(messages.size());
+        for (AiCanonicalMessage message : messages) {
+            if (message != null) {
+                upstream.add(message.toMap());
+            }
+        }
+        return upstream;
     }
 
     @Override

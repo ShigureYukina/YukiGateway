@@ -3,6 +3,7 @@ package com.nageoffer.shortlink.aigateway.adapter;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
+import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -18,7 +19,7 @@ class ClaudeCompatibleProviderAdapterTest {
         AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
                 .clientModel("claude-3-5-sonnet-compatible")
                 .providerModel("claude-3-5-sonnet-latest")
-                .messages(List.of(Map.of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(false)
                 .build();
 
@@ -59,8 +60,8 @@ class ClaudeCompatibleProviderAdapterTest {
                 .stream(false)
                 .maxTokens(64)
                 .messages(List.of(
-                        Map.<String, Object>of("role", "system", "content", "be brief"),
-                        Map.<String, Object>of("role", "user", "content", "weather?")))
+                        AiCanonicalMessage.builder().role("system").content("be brief").build(),
+                        AiCanonicalMessage.builder().role("user").content("weather?").build()))
                 .extra(Map.of(
                         "tools", List.of(Map.of(
                                 "type", "function",
@@ -114,7 +115,7 @@ class ClaudeCompatibleProviderAdapterTest {
         return AiCanonicalChatRequest.builder()
                 .clientModel("claude-3-5-sonnet-compatible")
                 .providerModel("claude-3-5-sonnet-latest")
-                .messages(List.of(Map.<String, Object>of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(stream)
                 .build();
     }

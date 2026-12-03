@@ -3,6 +3,7 @@ package com.nageoffer.shortlink.aigateway.adapter;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
+import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,7 @@ class OpenAiCompatibleProviderAdapterTest {
         OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
         AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
                 .providerModel("gpt-4o-mini")
-                .messages(List.of(Map.of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(false)
                 .temperature(0.2)
                 .maxTokens(128)
@@ -33,7 +34,7 @@ class OpenAiCompatibleProviderAdapterTest {
         OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
         AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
                 .providerModel("gpt-4o-mini")
-                .messages(List.of(Map.of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(false)
                 .extra(Map.of("top_p", 0.9, "seed", 7, "response_format", Map.of("type", "json_object")))
                 .build();
@@ -50,7 +51,7 @@ class OpenAiCompatibleProviderAdapterTest {
         OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
         AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
                 .providerModel("gpt-4o-mini")
-                .messages(List.of(Map.of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(true)
                 .build();
 
@@ -65,7 +66,7 @@ class OpenAiCompatibleProviderAdapterTest {
         OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
         AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
                 .providerModel("gpt-4o-mini")
-                .messages(List.of(Map.of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(false)
                 .maxTokens(64)
                 .extra(Map.of("max_tokens", 999))
@@ -74,5 +75,26 @@ class OpenAiCompatibleProviderAdapterTest {
         JSONObject payload = JSON.parseObject(JSON.toJSONString(adapter.toUpstreamRequest(request)));
 
         Assertions.assertEquals(64, payload.getIntValue("max_tokens"));
+    }
+
+    @Test
+    void shouldPassThroughUnmodeledMessageFields() {
+        OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
+        // 消息级未建模字段（reasoning_content 等）强类型化后仍必须原样到达上游
+        AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
+                .providerModel("gpt-4o-mini")
+                .messages(List.of(AiCanonicalMessage.builder()
+                        .role("assistant")
+                        .content("hi")
+                        .rawField("reasoning_content", "thought")
+                        .build()))
+                .stream(false)
+                .build();
+
+        JSONObject payload = JSON.parseObject(JSON.toJSONString(adapter.toUpstreamRequest(request)));
+        JSONObject message = payload.getJSONArray("messages").getJSONObject(0);
+
+        Assertions.assertEquals("thought", message.getString("reasoning_content"));
+        Assertions.assertEquals("hi", message.getString("content"));
     }
 }

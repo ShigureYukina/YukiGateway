@@ -1,6 +1,7 @@
 package com.nageoffer.shortlink.aigateway.adapter;
 
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
+import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -19,7 +20,7 @@ class ProviderAdapterContractTest {
         AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
                 .clientModel("gpt-4o-mini")
                 .providerModel("gpt-4o-mini")
-                .messages(List.of(Map.of("role", "user", "content", "hello")))
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
                 .stream(true)
                 .build();
 

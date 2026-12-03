@@ -3,6 +3,7 @@ package com.nageoffer.shortlink.aigateway.service;
 import com.nageoffer.shortlink.aigateway.adapter.ProviderAdapter;
 import com.nageoffer.shortlink.aigateway.config.AiGatewayProperties;
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
+import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionMessage;
 import com.nageoffer.shortlink.aigateway.dto.req.AiChatCompletionReqDTO;
 import com.nageoffer.shortlink.aigateway.exception.AiGatewayClientException;
@@ -479,18 +480,24 @@ public class UpstreamCallExecutor {
      * 确保"进上游之前"一定过检。
      */
     private AiCanonicalChatRequest buildCanonicalRequest(AiChatCompletionReqDTO request, String provider, String providerModel) {
-        List<Map<String, Object>> messages = new ArrayList<>();
+        List<AiCanonicalMessage> messages = new ArrayList<>();
         for (AiChatCompletionMessage message : request.getMessages()) {
             aiSafetyGuard.verifyInput(message.getContent());
-            Map<String, Object> normalized = new LinkedHashMap<>();
-            normalized.put("role", message.getRole());
-            if (message.getContent() != null) {
-                normalized.put("content", message.getContent());
-            }
-            if (message.getUnmapped() != null) {
-                normalized.putAll(message.getUnmapped());
-            }
-            messages.add(normalized);
+            // 只把语义固定的字段强类型化，其余原样进 raw，保证透传不被吞。
+            Map<String, Object> raw = new LinkedHashMap<>(message.getUnmapped() == null
+                    ? Map.of()
+                    : message.getUnmapped());
+            Object toolCalls = raw.remove("tool_calls");
+            Object toolCallId = raw.remove("tool_call_id");
+            Object name = raw.remove("name");
+            messages.add(AiCanonicalMessage.builder()
+                    .role(message.getRole())
+                    .content(message.getContent())
+                    .name(name == null ? null : String.valueOf(name))
+                    .toolCalls(toolCalls instanceof List<?> list ? toToolCallList(list) : null)
+                    .toolCallId(toolCallId == null ? null : String.valueOf(toolCallId))
+                    .raw(raw)
+                    .build());
         }
         return AiCanonicalChatRequest.builder()
                 .provider(provider)
@@ -503,6 +510,24 @@ public class UpstreamCallExecutor {
                 .metadata(request.getMetadata())
                 .extra(request.getUnmapped())
                 .build();
+    }
+
+    /**
+     * 把客户端传来的 {@code tool_calls} 归一为 {@code List<Map<String,Object>>}。
+     * <p>
+     * 结构不符合 OpenAI 协议时返回 {@code null}，让字段回到「未建模」语义，
+     * 由上游决定如何拒绝，网关不在这里替客户端做协议裁剪。
+     */
+    private List<Map<String, Object>> toToolCallList(List<?> raw) {
+        List<Map<String, Object>> normalized = new ArrayList<>(raw.size());
+        for (Object each : raw) {
+            if (each instanceof Map<?, ?> map) {
+                Map<String, Object> converted = new LinkedHashMap<>();
+                map.forEach((key, value) -> converted.put(String.valueOf(key), value));
+                normalized.add(converted);
+            }
+        }
+        return normalized.isEmpty() ? null : normalized;
     }
 
     /**
