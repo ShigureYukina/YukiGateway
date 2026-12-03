@@ -97,4 +97,36 @@ class OpenAiCompatibleProviderAdapterTest {
         Assertions.assertEquals("thought", message.getString("reasoning_content"));
         Assertions.assertEquals("hi", message.getString("content"));
     }
+
+    /**
+     * 请求级字段必须全量透传，<b>不设白名单</b>。
+     * <p>
+     * 这是 2026-12-03 定下的产品决定：{@code capabilities.md} §1 把「字段透传」写成对外能力，
+     * 收窄成白名单会让实现与文档承诺矛盾——客户端升级后新增的参数会被静默丢弃，
+     * 表现为「网关支持 OpenAI 兼容」但某些新特性就是不生效，且没有任何报错。
+     * <p>
+     * 这条用例故意用一组谁都不会去白名单里列的字段名：若日后有人加了白名单，
+     * 这里会直接失败，而不是等到线上才发现。
+     */
+    @Test
+    void shouldPassThroughEveryRequestLevelFieldWithoutWhitelist() {
+        OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
+        Map<String, Object> futureParams = Map.of(
+                "logprobs", true,
+                "top_logprobs", 3,
+                "parallel_tool_calls", false,
+                "service_tier", "flex",
+                "some_upstream_specific_param", "x");
+        AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
+                .providerModel("gpt-4o-mini")
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hi").build()))
+                .stream(false)
+                .extra(futureParams)
+                .build();
+
+        JSONObject payload = JSON.parseObject(JSON.toJSONString(adapter.toUpstreamRequest(request)));
+
+        futureParams.forEach((key, value) ->
+                Assertions.assertEquals(value, payload.get(key), "字段 " + key + " 被白名单吞掉了"));
+    }
 }

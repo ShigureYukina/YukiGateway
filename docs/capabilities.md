@@ -22,7 +22,21 @@ README 的「能力一览」回答“这项目能干什么”；本文回答**�
 | OpenAI Responses `POST /v1/responses` | `controller/AiNativeProtocolController.java` | `protocol/responses/` |
 | 错误体按各自协议返回 | — | `controller/AiGatewayExceptionHandler.java`（全局 `@ControllerAdvice`） |
 | 模型清单 `GET /v1/models` | `controller/AiModelsController.java` | `resolveAvailableModels` 按调用凭证过滤，不是平台全量 |
-| 字段透传 | — | `dto/AiChatCompletionReqDTO` + `adapter/*` 的 `toUpstreamRequest` |
+| 字段透传 | — | `dto/AiChatCompletionReqDTO` 的 `unmapped` + `adapter/*` 的 `toUpstreamRequest`。**不设白名单**：未显式建模的请求级与消息级字段全量转给上游，见下方说明 |
+
+### 字段透传为什么不设白名单
+
+2026-12-03 的决定，不是遗漏。
+
+网关对未显式建模的字段做全量透传：请求级进 `extra`，消息级进 `AiCanonicalMessage.raw`，
+都原样带到上游。代价是网关不能替客户端保证字段合法；收益是**客户端升级不需要等网关跟进**。
+
+收窄成白名单会带来一个静默失败：上游发布新参数后，客户端照常发送，网关按白名单丢弃，
+请求成功但那个特性不生效——没有任何报错，只是"看起来支持 OpenAI 兼容"却某些能力不工作。
+这种问题在日志里查不到，只能靠客户端对比响应猜，属于最难排的一类。
+
+守这条边界的用例：`OpenAiCompatibleProviderAdapterTest.shouldPassThroughEveryRequestLevelFieldWithoutWhitelist`
+与 `shouldPassThroughUnmodeledMessageFields`。加白名单会让它们直接失败。
 
 ## 2. 路由
 
