@@ -18,7 +18,6 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -76,9 +75,8 @@ public class AiRoutingController {
         return providerRoutingService.simulateAb(model, samples);
     }
 
-    @Operation(summary = "查询 Provider 健康分数", description = "返回指定模型下各 Provider 的动态路由健康评分")
-    @GetMapping("/health")
-    public List<?> health(@RequestParam("model") String model) {
-        return providerRoutingService.providerHealthScores(model);
-    }
+    // GET /health（Provider 健康评分）已于 2026-12-03 删除。
+    // 评分本身仍由 ProviderHealthScoreService 计算并驱动动态路由排序，
+    // 内部入口是 ProviderRoutingService.providerHealthScores，只是不再对外暴露 HTTP 端点：
+    // 控制台不调它、没有测试覆盖，且与 /preview（控制台在用的那条）信息重叠。
 }

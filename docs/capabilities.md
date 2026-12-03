@@ -106,7 +106,7 @@ README 的「能力一览」回答“这项目能干什么”；本文回答**�
 | --- | --- | --- |
 | 价格同步（models.dev） | `sync/ModelPriceSyncService.java` `syncNow` | 状态 `status`；分层「人工覆盖 → yml → 自动同步」 |
 | 模型发现（各渠道 `/v1/models`） | `sync/ModelCatalogSyncService.java` | 探测 `sync/UpstreamModelProbe.java`、解析 `sync/UpstreamMetadataParser.java` |
-| 定时触发 | `sync/GatewaySyncScheduler.java` | 手动入口 `controller/AiSyncTriggerController.java` |
+| 定时触发 | `sync/GatewaySyncScheduler.java` | **无手动触发端点**（`AiSyncTriggerController` 已随 2026-12-01 控制面收口移除）；只读状态看 `GET /v1/sync/status` |
 
 ## 10. 可观测性
 
@@ -126,7 +126,7 @@ README 的「能力一览」回答“这项目能干什么”；本文回答**�
 | 单条探测 / 人工开关 | `probeOne` / `setManualDisabled` | 三个“不可用”来源并列而非合并：`staticDisabled`（yml）、`manualDisabled`（控制台）、`down`（探测结论） |
 | 429 与“没配 Key”不计失败 | — | 计入 `lastProbe.inconclusive`，否则会把完好渠道关掉 |
 | 多实例三层去重 | — | 本实例标记 + Redis `SET NX PX` + SQL 条件更新；第三层才是必需的 |
-| 管理端点 | `controller/AiChannelHealthController.java` | `GET` 列表、`POST /reload`、`POST /probe`、`POST /{provider}` 人工启停 |
+| 管理端点 | **无** | `AiChannelHealthController` 已随 2026-12-01 控制面收口移除；探测完全由 `probe.*` 配置驱动，人工启停改 yml 的 `probe.channel-enabled.<provider>` |
 
 ## 12. 运行时配置
 
@@ -136,7 +136,7 @@ README 的「能力一览」回答“这项目能干什么”；本文回答**�
 | 写入口（内存先生效、落库失败回滚） | `runtime/RuntimeConfigPublisher.java` `save` | 失败回滚 `RuntimeConfigService.rollback` |
 | 域快照映射 | `runtime/RuntimeConfigSupport.java` | `extract` / `apply`，逐字段 set；库缺键保持 yml 原值 |
 | kill-switch | 同上 `securityForceEnabled` | `AI_GATEWAY_SECURITY_FORCE_ENABLED`。存在的原因：库里写着 `enabled=true` 但重启时 DB 不可用 → 回落到 yml 的 `false` → 管理面静默裸奔 |
-| 管理端点 | `controller/AiRuntimeConfigController.java` | `/v1/runtime-config/**` |
+| 配置读取 | 各域各自的 `GET /v1/xxx/config` | **没有独立的 `/v1/runtime-config/**` 总览端点**（该控制器已随 2026-12-01 控制面收口移除）。要看六个域当前生效值，逐个域查；要看某域来源是 yml 还是 DB，看该域写入口返回的 `persisted` 字段 |
 
 ## 13. 插件
 
@@ -145,17 +145,13 @@ README 的「能力一览」回答“这项目能干什么”；本文回答**�
 | 请求前 / 响应后插件链 | `plugin/PluginChainService.java` `executeBeforeRequest` | 响应后 `executeAfterResponse`；接口 `plugin/AiGatewayPlugin.java` |
 | 开关 | — | `plugin.enabled-map`，运行时可在控制台改 |
 
-## 14. 数据面端点总表
+## 14. 端点
 
-| 方法 | 路径 | 控制器 |
-| --- | --- | --- |
-| POST | `/v1/chat/completions` | `AiGatewayController` |
-| POST | `/v1/messages` | `AiNativeProtocolController` |
-| POST | `/v1/messages/count_tokens` | `AiNativeProtocolController` |
-| POST | `/v1/responses` | `AiNativeProtocolController` |
-| GET | `/v1/models` | `AiModelsController` |
+端点清单只有一个维护点：[api-inventory.md](api-inventory.md)。那张表由
+`scripts/gen-api-inventory.py` 从源码生成，并由 `ApiInventoryContractTest` 断言"文档等于代码"，
+所以本文不再抄一份——抄一份就多一个会漂的地方。
 
-管理面端点（21 个控制器）的完整清单不在此处维护，以 [api-inventory.md](api-inventory.md) 与 `/v3/api-docs`（springdoc）为准。
+运行时最新视图看 `/v3/api-docs`（springdoc）。
 
 ## 15. 已知悬空项
 

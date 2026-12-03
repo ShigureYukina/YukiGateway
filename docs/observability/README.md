@@ -128,7 +128,7 @@ curl -s 'http://localhost:9090/api/v1/query?query=<expr>'
 |---|---|---|
 | 错误率面板空 | 全程没有 `result="error"` 的样本 | 看板已用 `or vector(0)` 兜底，会显示 0 而不是空 |
 | 语义缓存命中率空 | `cache.enabled` / `cache.semantic-cache-enabled` 默认都是 `false`（见 `application.yml`），不产生缓存事件 | 打开开关后重放同一请求，应出现 `cacheMiss` → `cacheHit` |
-| 配额事件面板空 | 没给应用/租户配 token 配额，预扣链路不会进 | `GET /v1/routing/health` 之外，先确认配额策略已绑定到该租户 |
+| 配额事件面板空 | 没给应用/租户配 token 配额，预扣链路不会进 | 先确认配额策略已绑定到该租户（查 `GET /v1/rate-limit/usage`） |
 
 缓存事件还要 `observability.cache-event-metrics-enabled`（默认 `true`），
 配额事件要 `observability.quota-event-metrics-enabled`（默认 `true`）。

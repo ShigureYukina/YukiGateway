@@ -39,21 +39,33 @@ curl "http://127.0.0.1:8010/v1/models" \
 
 网关不转发客户端传来的 `Authorization`，上游只认配置化的凭证。
 
-凭证管理接口挂在 `AiTenantConfigController`（`/v1/tenant-config/**`）上，
-该控制器只在 `tenant.persistence.enabled=true`（即 `AI_GATEWAY_TENANT_DB_ENABLED=true` + 已建表）时注册。
-**不接 DB 时这些路径不存在，请求会返回 404**——此时改 `application.yml` 里的 `provider-credentials` 生效。
+凭证来源有两条，都**没有 HTTP 写入口**（`/v1/tenant-config/**` 已随 2026-12-01 控制面收口移除）：
 
-```bash
-# 平台级凭证（管理面，需控制台写权限 + 已开启 DB 持久化）
-curl -X POST "http://127.0.0.1:8010/v1/tenant-config/provider-credentials/openai" \
-  -H "X-Console-Token: <console-token>" -H "Content-Type: application/json" \
-  -d '{"apiKey":"sk-xxx","authHeader":"Authorization","authScheme":"Bearer"}'
+| 来源 | 怎么改 | 生效范围 |
+|---|---|---|
+| yml | `application.yml` 的 `upstream.provider-credentials.<provider>` | 重启生效 |
+| 数据库 | `provider_credential` 表（`tenant.persistence.enabled=true` 时才被读取） | 读表优先于 yml，改表后下一轮查询生效 |
 
-# 租户自带 Key（BYOK），优先于平台级生效
-curl -X POST "http://127.0.0.1:8010/v1/tenant-config/provider-credentials/openai?tenantId=demo-tenant" \
-  -H "X-Console-Token: <console-token>" -H "Content-Type: application/json" \
-  -d '{"apiKey":"sk-tenant-xxx"}'
+渠道 Key 池（`api-keys`）同理：DB 优先，未配置时回退到 yml 的 `provider-credentials.<provider>.api-keys`。
+多把 Key 的分配与限速见 `capabilities.md` §3。
+
+```yaml
+# application.yml —— 本地把真实 Key 放环境变量，别写进文件
+short-link:
+  ai-gateway:
+    upstream:
+      provider-credentials:
+        openai:
+          api-key: ${OPENAI_API_KEY:sk-local-dev-placeholder}
+          auth-header: Authorization
+          auth-scheme: Bearer
+        claude:
+          api-key: ${ANTHROPIC_API_KEY:}
+          auth-header: x-api-key
+          auth-scheme: ""      # Anthropic 不需要 Bearer 前缀
 ```
+
+控制台令牌获取（改配置类域时要用）：
 
 控制台令牌获取：
 
