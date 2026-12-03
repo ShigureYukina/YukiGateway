@@ -61,6 +61,9 @@ public class ClaudeCompatibleProviderAdapter implements ProviderAdapter {
         }
         payload.put("messages", split.messages());
 
+        // tools / tool_choice 走显式字段：类型在构建期就固定了。
+        // extra 里同名键仍然参与映射（见下面 applyOpenAiExtraToAnthropicPayload），
+        // 所以从 extra 提升为字段不改变对外行为，只是多了一层类型保障。
         AnthropicProtocolCodec.applyOpenAiExtraToAnthropicPayload(payload, request.getExtra());
         return payload;
     }

@@ -36,6 +36,21 @@ public class AiCanonicalChatRequest {
     private Map<String, Object> metadata;
 
     /**
+     * OpenAI 形态的 {@code tools}：{@code [{"type":"function","function":{...}}]}。
+     * <p>
+     * 显式建模是为了给 Anthropic 侧的转换一个有类型的输入——此前它只能
+     * {@code extra.get("tools")} 拿 Object 再强转，类型不对时靠运行期异常兜底。
+     * <p>
+     * 它<b>不是</b>白名单：同一份内容仍会经 {@code extra} 透传给 OpenAI 上游，
+     * 所以建模本身不改变任何对外行为。
+     */
+    private List<Map<String, Object>> tools;
+
+    /** OpenAI 形态的 {@code tool_choice}，结构随 {@link #tools} 的形态而定。 */
+    private Object toolChoice;
+
+
+    /**
      * 客户端原始扩展字段，由适配器按上游协议决定合并或裁剪。
      */
     private Map<String, Object> extra;

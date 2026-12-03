@@ -191,6 +191,34 @@ class RuntimeConfigSupportTest {
         Assertions.assertFalse(RuntimeConfigSupport.securityForceEnabled());
     }
 
+    /**
+     * extract 写出的每个键，apply 都必须认得。
+     * <p>
+     * 这是「配置承载」真正的风险点：两侧手写配对，加字段只改一边不会报错——
+     * 快照里多出来的键在加载时被静默忽略，重启后那个域悄悄回到 yml 值。
+     * 此前 {@code AiCacheController} 能改 3 个字段、快照能还原 6 个，就是这类漂移。
+     * <p>
+     * 判据：把每个域的完整快照喂给 apply，再 extract 一遍，键集与值都必须相等。
+     * 只改 extract 不改 apply 会在这里失败。
+     */
+    @Test
+    void everyExtractedKeyMustBeAppliedBack() {
+        AiGatewayProperties source = fullyCustomised();
+        for (RuntimeConfigDomain domain : RuntimeConfigDomain.values()) {
+            Map<String, Object> snapshot = RuntimeConfigSupport.extract(domain, source);
+            AiGatewayProperties target = new AiGatewayProperties();
+            RuntimeConfigSupport.apply(domain, target, snapshot, false);
+
+            Assertions.assertEquals(snapshot.keySet(),
+                    RuntimeConfigSupport.extract(domain, target).keySet(),
+                    "domain " + domain.key() + " 的 extract/apply 键集不对称");
+
+            // 键在但值是默认值，同样说明 apply 漏了分支。
+            Assertions.assertEquals(snapshot, RuntimeConfigSupport.extract(domain, target),
+                    "domain " + domain.key() + " 的 extract/apply 值不往返");
+        }
+    }
+
     @Test
     void shouldResolveDomainKeyAndRejectUnknownOnes() {
         Assertions.assertEquals(RuntimeConfigDomain.RATE_LIMIT, RuntimeConfigDomain.fromKey("rateLimit"));

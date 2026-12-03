@@ -499,6 +499,7 @@ public class UpstreamCallExecutor {
                     .raw(raw)
                     .build());
         }
+        Map<String, Object> extra = request.getUnmapped() == null ? Map.of() : request.getUnmapped();
         return AiCanonicalChatRequest.builder()
                 .provider(provider)
                 .clientModel(request.getModel())
@@ -508,8 +509,23 @@ public class UpstreamCallExecutor {
                 .maxTokens(request.getMaxTokens())
                 .messages(messages)
                 .metadata(request.getMetadata())
-                .extra(request.getUnmapped())
+                .tools(toToolDefinitions(extra.get("tools")))
+                .toolChoice(extra.get("tool_choice"))
+                .extra(extra)
                 .build();
+    }
+
+    /**
+     * 把客户端的 {@code tools} 归一为 {@code List<Map<String,Object>>}。
+     * <p>
+     * 只接受 OpenAI 协议里那种对象数组；形态不对时返回 {@code null}，
+     * 内容仍留在 {@code extra} 里原样透给上游，不影响透传语义。
+     */
+    private List<Map<String, Object>> toToolDefinitions(Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            return null;
+        }
+        return toToolCallList(list);
     }
 
     /**

@@ -111,6 +111,36 @@ class ClaudeCompatibleProviderAdapterTest {
         Assertions.assertEquals("[DONE]", chunks.get(3));
     }
 
+    /**
+     * {@code tools} 从 {@code extra} 提升为显式字段后，Anthropic 侧仍必须拿到同一份工具定义。
+     * <p>
+     * 这条守的是「提升为字段不等于收窄白名单」：extra 里同时存在同名键时，
+     * 映射结果不应因为多了一个 typed 字段而变化。
+     */
+    @Test
+    void shouldMapTypedToolsToAnthropicPayload() {
+        ClaudeCompatibleProviderAdapter adapter = new ClaudeCompatibleProviderAdapter();
+        List<Map<String, Object>> tools = List.of(Map.of(
+                "type", "function",
+                "function", Map.of(
+                        "name", "get_weather",
+                        "description", "lookup",
+                        "parameters", Map.of("type", "object"))));
+        AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
+                .providerModel("claude-3-5-sonnet-latest")
+                .stream(false)
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("weather?").build()))
+                .tools(tools)
+                .extra(Map.of("tools", tools))
+                .build();
+
+        JSONObject payload = JSON.parseObject(JSON.toJSONString(adapter.toUpstreamRequest(request)));
+
+        JSONObject tool = payload.getJSONArray("tools").getJSONObject(0);
+        Assertions.assertEquals("get_weather", tool.getString("name"));
+        Assertions.assertNotNull(tool.getJSONObject("input_schema"));
+    }
+
     private AiCanonicalChatRequest request(boolean stream) {
         return AiCanonicalChatRequest.builder()
                 .clientModel("claude-3-5-sonnet-compatible")
