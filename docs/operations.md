@@ -6,9 +6,8 @@
     （时延导出值为秒）以 `/actuator/prometheus` 实际输出为准
 - **健康检查**：`/actuator/health`
 - **调用明细存放位置**：每请求的调用记录只进 Redis（`AiGatewayMetricsRecorder` 的 Lua 脚本写入，
-  账单导出 `/v1/billing/export` 也从 Redis 读，保留 7 天）。迁移脚本里另建了 `ai_call_record` 表，
-  但当前版本**没有任何代码写它**，它恒为空——这是留给「明细落关系库做长周期留存」的位置，
-  不是故障，别照着它排查「调用记录丢了」
+  账单导出 `/v1/billing/export` 也从 Redis 读，保留 7 天）。`ai_call_record` 表已在 V4 迁移里删除
+  （此前恒为空、无代码写入），明细不落关系库。排查「调用记录丢了」先看 Redis 保留期与账单导出的 7 天窗口
 - **响应头**：所有响应带 `X-Request-Id`；配额超限额外带 `Retry-After`；
   开启限流后，模型调用响应带 `x-ratelimit-limit-tokens` / `x-ratelimit-remaining-tokens`（含 `-day` 变体）
 - **错误体**：OpenAI 兼容 `{"error":{"message","type","code","param"}}`，官方 SDK 可直接分类与重试

@@ -142,6 +142,6 @@ flowchart LR
 - [x] 真实上游 smoke test：对 OpenAI 兼容第三方上游跑通非流式、SSE、末块 usage、`/v1/models`、模型自动发现五项
 - [x] 性能基线与故障注入（上游 500 / 429 / 不回包）
 - [x] 竞品对比结论（vs New API / Octopus / LiteLLM）
-- [ ] 调用明细落关系库做长周期留存（`ai_call_record` 表已建，当前无写入方，明细只进 Redis 保留 7 天）
+- [ ] 调用明细落关系库做长周期留存（明细只进 Redis 保留 7 天；原 `ai_call_record` 空表已在 V4 迁移删除，将来按查询形态重建）
 - [ ] 出站连接期 DNS 过滤（当前校验在解析时，存在 DNS rebinding 残余风险，见 docs/setup.md）
 - [ ] 跨供应商回退链路的压测覆盖
