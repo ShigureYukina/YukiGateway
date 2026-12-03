@@ -75,6 +75,14 @@ public class AiCacheFacade {
     public Mono<String> load(String cacheKey, Span span, AiRoutingResult routing,
                               AiChatCompletionReqDTO request, TenantContext tenantContext, String requestId) {
         return redisResponseCacheService.get(cacheKey)
+                // 缓存是加速手段：Redis 慢就当作没命中直接走上游，
+                // 不能让一次 GET 把整个请求拖住（Lettuce 连不上时是 5s x 3 重试）。
+                .timeout(properties.getCache().getLookupTimeout())
+                .onErrorResume(ex -> {
+                    log.warn("cache lookup failed, fallback to upstream: requestId={}, reason={}",
+                            requestId, ex.getClass().getSimpleName());
+                    return Mono.empty();
+                })
                 .flatMap(cached -> {
                     recordHit(CacheHitKind.EXACT, span, routing, tenantContext, requestId);
                     return Mono.just(cached);
@@ -157,6 +165,10 @@ public class AiCacheFacade {
         return Mono.fromCallable(() -> semanticCacheService.find(routing.getProvider(), routing.getProviderModel(),
                         tenantContext.tenantId(), request))
                 .subscribeOn(Schedulers.boundedElastic())
+                // 语义缓存是同步客户端：Redis 挂住时阻塞的是弹性线程池里的任务，
+                // 外层没有超时的话 Mono 永不完成，请求会一直停在这里。
+                // 超时后取消订阅，任务随线程中断结束，请求按未命中走上游。
+                .timeout(properties.getCache().getLookupTimeout())
                 .flatMap(optional -> optional.map(Mono::just).orElseGet(Mono::empty))
                 .onErrorResume(ex -> {
                     log.warn("semantic cache lookup failed, fallback to upstream: {}", ex.getMessage());

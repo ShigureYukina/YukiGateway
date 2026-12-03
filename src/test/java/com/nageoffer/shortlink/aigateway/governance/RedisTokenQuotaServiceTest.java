@@ -226,6 +226,36 @@ class RedisTokenQuotaServiceTest {
         Mockito.verify(serviceMetricsRecorder(service)).recordTenantQuotaEvent("tenant-a", "app-a", "openai", "gpt-4o-mini", "reject", 65L);
     }
 
+    /**
+     * Redis 挂住不回时，预检必须按超时放行，而不是让请求等 Lettuce 的 5s x 3 重试。
+     * <p>
+     * 这里用 {@code Mono.never()} 模拟"连接没断、响应不来"——那正是 Lettuce 在 Redis 不可达
+     * 时的真实形态（重试期间不会抛错，只是不返回）。断言往返耗时接近配置值，而不是默认的 15 秒。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFailOpenWhenQuotaCheckHangs() {
+        AiGatewayProperties properties = buildProperties();
+        properties.getRateLimit().setQuotaCheckTimeout(java.time.Duration.ofMillis(80));
+        ReactiveStringRedisTemplate redisTemplate = Mockito.mock(ReactiveStringRedisTemplate.class);
+        Mockito.when(redisTemplate.execute(ArgumentMatchers.<RedisScript<List>>any(), anyList(), anyList()))
+                .thenReturn(Flux.never());
+
+        RedisTokenQuotaService service = buildService(redisTemplate, properties);
+        AiChatCompletionReqDTO request = ChatRequestFixtures.simpleRequest();
+
+        long startedAt = System.currentTimeMillis();
+        // verify(Duration) 而不是 verifyComplete()：没有超时保护时这个 Mono 永不完成，
+        // 裸 verify 会让整个测试挂死而不是失败——挂死比失败更难看懂。
+        StepVerifier.create(service.preCheck(null, usageRequest(), "openai", "gpt-4o-mini", request))
+                .expectComplete()
+                .verify(java.time.Duration.ofSeconds(2));
+        long elapsed = System.currentTimeMillis() - startedAt;
+
+        Assertions.assertTrue(elapsed < 2_000,
+                "配额预检超时未生效，实际等了 " + elapsed + "ms");
+    }
+
     private RedisTokenQuotaService buildService(ReactiveStringRedisTemplate redisTemplate, AiGatewayProperties properties) {
         TokenEstimator tokenEstimator = new TokenEstimator(properties);
         QuotaKeyGenerator quotaKeyGenerator = new QuotaKeyGenerator(properties);

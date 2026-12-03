@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 @Component
+@Slf4j
 public class RedisTokenQuotaService {
 
     private static final String QUOTA_PREFIX = "short-link:ai-gateway:quota:";
@@ -225,6 +227,17 @@ public class RedisTokenQuotaService {
         return reactiveStringRedisTemplate.execute(TOKEN_QUOTA_SCRIPT, keys, args)
                 .next()
                 .defaultIfEmpty(List.of(0L))
+                // 预检在主链路上：Redis 挂着时不能让请求等 Lettuce 的 5s x 3 重试。
+                // 超时按放行处理，判不出来就交给结算阶段按实际 token 回写。
+                .timeout(properties.getRateLimit().getQuotaCheckTimeout())
+                .onErrorResume(ex -> {
+                    if (ex instanceof java.util.concurrent.TimeoutException) {
+                        log.warn("quota pre-check timed out after {}, fail open: provider={}",
+                                properties.getRateLimit().getQuotaCheckTimeout(), provider);
+                        return Mono.empty();
+                    }
+                    return Mono.error(ex);
+                })
                 .flatMap(scriptResult -> {
                     long allowed = parseLongOrZero(scriptResult.size() > 0 ? scriptResult.get(0) : 0L);
                     if (allowed == 0L) {

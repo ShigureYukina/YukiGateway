@@ -126,6 +126,18 @@ public class AiGatewayProperties {
          * 期间还白占着一条下游连接。
          */
         private long pendingAcquireTimeoutMillis = 10_000L;
+
+        /**
+         * 限速检查（渠道 RPM）的最长等待，超过即放行。
+         * <p>
+         * 为什么必须有这个超时：限速是保护手段，它自己不能变成故障源。Redis 不可达时，
+         * Lettuce 每次连接尝试要 5s、重试三次就是 15s——实测冷启动后前三个请求分别
+         * 等 15s / 10s / 5s 才失败放行，期间客户端一直挂着。
+         * <p>
+         * 取 500ms：正常 Redis INCR 是亚毫秒级，500ms 已宽松两个数量级；
+         * 它只判断"这一分钟还能不能调"，判不出来时放行比让用户等 15s 更合适。
+         */
+        private Duration rateLimitCheckTimeout = Duration.ofMillis(500);
     }
 
     /**
@@ -280,6 +292,18 @@ public class AiGatewayProperties {
         // 默认只留 ip：userId/consumer 维度已改取服务端身份（keyId/appId，本就在键前缀里），
         // 客户端头里的同名维度是可伪造的，不再默认参与配额身份
         private List<String> keyDimensions = new ArrayList<>(List.of("ip"));
+
+        /**
+         * Token 配额预检的最长等待，超过即<b>按放行处理</b>。
+         * <p>
+         * 与 {@code upstream.rate-limit-check-timeout} 同一个理由：配额预检在请求主链路上，
+         * 它自己不能变成故障源。Redis 不可达时 Lettuce 每次连接尝试 5s、重试三次 15s，
+         * 期间请求一直挂着，客户端先超时。预检判不出来时放行，事后结算仍会按实际用量回写。
+         * <p>
+         * 取 800ms：比渠道限速的 500ms 略宽——预检是一条 Lua 脚本（三键三配额），
+         * 比单次 INCR 重，但仍远小于任何用户可感知的等待。
+         */
+        private Duration quotaCheckTimeout = Duration.ofMillis(800);
     }
 
     @Data
@@ -305,6 +329,17 @@ public class AiGatewayProperties {
          * 参与语义索引的单条文本最大字符数，超长截断。
          */
         private Integer semanticIndexMaxContentLength = 2048;
+
+        /**
+         * 缓存查询（精确缓存 + 语义缓存）的最长等待，超过即<b>当作未命中</b>走上游。
+         * <p>
+         * 缓存是加速手段，查不到就是没命中，不能让 Redis 慢拖住整个请求。
+         * 语义缓存在弹性线程池里跑同步客户端，这个超时同样覆盖它。
+         * <p>
+         * 取 300ms：Redis GET 是亚毫秒级，300ms 已宽松三个数量级；超时后回落上游，
+         * 用户只是少了这次加速，不会多等。
+         */
+        private Duration lookupTimeout = Duration.ofMillis(300);
     }
 
     @Data

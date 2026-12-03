@@ -56,6 +56,7 @@ public class ProviderRateLimitService {
         }
         String key = KEY_PREFIX + provider + ":" + (System.currentTimeMillis() / WINDOW_MILLIS);
         // 用 defer 包住：opsForValue() 这类同步取操作也可能直接抛，同步异常同样要走 fail-open
+        Duration timeout = properties.getUpstream().getRateLimitCheckTimeout();
         return Mono.defer(() -> reactiveStringRedisTemplate.opsForValue().increment(key)
                 .flatMap(count -> {
                     if (count != null && count == 1L) {
@@ -67,9 +68,14 @@ public class ProviderRateLimitService {
                     }
                     return Mono.just(allowed);
                 }))
-                // 限速是保护手段，不该成为新的故障点：Redis 异常时放行
+                // 超时必须包在 onErrorResume 之前：Redis 不可达时 Lettuce 每次连接尝试 5s、
+                // 重试三次就是 15s（实测冷启动前三个请求 15s/10s/5s），客户端全程挂着。
+                // 限速只是"这一分钟还能不能调"的判断，判不出来时放行远好于让用户等 15 秒。
+                .timeout(timeout)
+                // 限速是保护手段，不该成为新的故障点：超时或 Redis 异常都放行
                 .onErrorResume(ex -> {
-                    log.warn("provider rpm check failed, allow request: provider={}, reason={}", provider, ex.getMessage());
+                    log.warn("provider rpm check failed, allow request: provider={}, reason={}",
+                            provider, ex.getClass().getSimpleName() + ": " + ex.getMessage());
                     return Mono.just(Boolean.TRUE);
                 });
     }

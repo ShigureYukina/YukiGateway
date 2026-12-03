@@ -188,6 +188,9 @@ short-link:
       default-token-quota-per-day: 1000000
       min-token-reserve: 128
       quota-retry-after-seconds: 60
+      # 配额预检的最长等待，超过即放行。与 upstream.rate-limit-check-timeout 同理：
+      # Redis 不可达时 Lettuce 是 5s x 3 重试，预检不能让请求干等。
+      quota-check-timeout: ${AI_GATEWAY_QUOTA_CHECK_TIMEOUT:800ms}
       # 配额维度只允许服务端身份：userId→认证 keyId、consumer→认证 appId、ip→连接远端地址；
       # 客户端请求头可任意伪造，不再参与配额键。自定义维度（如可信代理覆写的 X-Real-IP）需显式配置
       key-dimensions: [ip]
@@ -197,6 +200,8 @@ short-link:
       semantic-cache-enabled: false
       semantic-index-max-entries: 1000
       semantic-index-max-content-length: 2048
+      # 缓存查询（精确 + 语义）的最长等待，超过即当作未命中走上游。
+      lookup-timeout: ${AI_GATEWAY_CACHE_LOOKUP_TIMEOUT:300ms}
     safety:
       enabled: ${AI_GATEWAY_SAFETY_ENABLED:false}
       # 规则沙箱调试端点 /v1/safety/sandbox/check，默认关闭。

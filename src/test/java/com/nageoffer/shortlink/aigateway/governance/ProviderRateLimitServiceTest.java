@@ -53,6 +53,29 @@ class ProviderRateLimitServiceTest {
         Assertions.assertEquals(Boolean.TRUE, service.tryAcquire("openai").block());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFailOpenWhenRedisHangsInsteadOfWaiting() {
+        AiGatewayProperties properties = propertiesWithLimit("openai", 1);
+        // 把超时压到 50ms，模拟"Redis 挂着不回"而不是立刻抛错
+        properties.getUpstream().setRateLimitCheckTimeout(Duration.ofMillis(50));
+        ReactiveStringRedisTemplate redisTemplate = Mockito.mock(ReactiveStringRedisTemplate.class);
+        ReactiveValueOperations<String, String> valueOperations = Mockito.mock(ReactiveValueOperations.class);
+        Mockito.when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        // 永不完成的响应：Lettuce 连不上 Redis 时的真实形态
+        Mockito.when(valueOperations.increment(Mockito.anyString())).thenReturn(Mono.never());
+
+        ProviderRateLimitService service = new ProviderRateLimitService(redisTemplate, properties);
+
+        long startedAt = System.currentTimeMillis();
+        Assertions.assertEquals(Boolean.TRUE, service.tryAcquire("openai").block());
+        long elapsed = System.currentTimeMillis() - startedAt;
+
+        // 关键断言：不能等到 Lettuce 的 5s 连接超时，也不能等 3 次重试的 15s
+        Assertions.assertTrue(elapsed < 2_000,
+                "限速检查超时未生效，实际等了 " + elapsed + "ms（应 < 超时值 + 余量）");
+    }
+
     private AiGatewayProperties propertiesWithLimit(String provider, int limit) {
         AiGatewayProperties properties = new AiGatewayProperties();
         AiGatewayProperties.ProviderCredential credential = new AiGatewayProperties.ProviderCredential();
