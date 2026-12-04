@@ -141,6 +141,21 @@ class ClaudeCompatibleProviderAdapterTest {
         Assertions.assertNotNull(tool.getJSONObject("input_schema"));
     }
 
+    /**
+     * 上游返回非 JSON（网关、负载均衡或供应商的 HTML 错误页）时，适配器必须直接抛错。
+     * <p>
+     * 这条守的是「不要在畸形响应上做局部容错」：{@code JSON.parseObject} 抛出后由上层
+     * {@code AiGatewayExceptionHandler} 归类为上游失败并触发回退。若这里悄悄返回空壳，
+     * 客户端会拿到 200 但内容为空，比 502 更难排查。
+     */
+    @Test
+    void shouldRejectNonJsonUpstreamBody() {
+        ClaudeCompatibleProviderAdapter adapter = new ClaudeCompatibleProviderAdapter();
+
+        Assertions.assertThrows(com.alibaba.fastjson2.JSONException.class,
+                () -> adapter.fromUpstreamResponse("not-json", request(false)).block());
+    }
+
     private AiCanonicalChatRequest request(boolean stream) {
         return AiCanonicalChatRequest.builder()
                 .clientModel("claude-3-5-sonnet-compatible")

@@ -6,6 +6,8 @@ import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalChatRequest;
 import com.nageoffer.shortlink.aigateway.dto.model.AiCanonicalMessage;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
 
 import java.util.List;
 import java.util.Map;
@@ -128,5 +130,28 @@ class OpenAiCompatibleProviderAdapterTest {
 
         futureParams.forEach((key, value) ->
                 Assertions.assertEquals(value, payload.get(key), "字段 " + key + " 被白名单吞掉了"));
+    }
+
+    /**
+     * OpenAI 协议在网关里是<b>纯透传</b>：{@code fromUpstreamSse} 直接返回上游 Flux。
+     * <p>
+     * 这条断言短得像废话，但它锁的是一个协议假设：网关不做 OpenAI 流式改写，
+     * 上游 chunk 到达客户端时逐字不变（含 {@code data: [DONE]} 这一帧）。
+     * 谁日后在 OpenAI 路径上加了改写，这里会立刻失败。
+     */
+    @Test
+    void shouldPassThroughOpenAiSseChunksVerbatim() {
+        OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter();
+        AiCanonicalChatRequest request = AiCanonicalChatRequest.builder()
+                .providerModel("gpt-4o-mini")
+                .messages(List.of(AiCanonicalMessage.builder().role("user").content("hello").build()))
+                .stream(true)
+                .build();
+
+        Flux<String> upstream = Flux.just("data: hello\n\n", "data: [DONE]\n\n");
+        StepVerifier.create(adapter.fromUpstreamSse(upstream, request))
+                .expectNext("data: hello\n\n")
+                .expectNext("data: [DONE]\n\n")
+                .verifyComplete();
     }
 }

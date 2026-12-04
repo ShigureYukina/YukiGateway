@@ -22,7 +22,9 @@ jobs:
 
       # -Pfull 把 @Tag("slow") 的 4 个端到端类也跑上：Bean 装配、过滤器链、
       # 协议线格式、完整成功链路。这些拦的是覆盖率看不见的问题，本地默认跳过，
-      # 由 CI 守门。本地不带 -Pfull 是 654 条 / 48.6s，带上是 673 条 / 148.4s。
+      # 由 CI 守门。
+      # 这里刻意不写用例条数与耗时：测试常年增删，写死的数字必然变成过期声明。
+      # 要对比快档与全量档的实际数字，跑一次 `mvn clean verify` 和 `mvn clean verify -Pfull` 看报告。
       - name: Build & Test
         run: mvn -B clean verify -Pfull
 
